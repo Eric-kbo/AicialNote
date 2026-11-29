@@ -1,0 +1,49 @@
+{
+  "name": "aicialnote-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for AicialNote: lets an AI assistant save and look up your accounts, passwords, 2FA and notes in your own Google Drive, OneDrive or local folder",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "aicialnote",
+    "password-manager",
+    "notes",
+    "2fa",
+    "totp"
+  ],
+  "homepage": "https://github.com/Eric-kbo/AicialNote/blob/main/docs/mcp.md",
+  "bugs": "https://github.com/Eric-kbo/AicialNote/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Eric-kbo/AicialNote.git",
+    "directory": "packages/mcp"
+  },
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "aicialnote-mcp": "dist/aicialnote-mcp.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@aicialnote/core": "workspace:*",
+    "@aicialnote/storage": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.28.2",
+    "zod": "^4.6.7"
+  }
+}

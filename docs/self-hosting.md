@@ -102,3 +102,30 @@ browser ── access token ──▶ googleapis.com (directly)
 - `/auth/*/token` needs a custom header and a same-origin `Origin`, which blocks CSRF.
 - Signing out clears the cookie and the browser's local cache. It doesn't revoke the grant, so the user's other
   devices stay signed in.
+
+### Sign-in for the MCP server
+
+The local MCP server ([mcp.md](mcp.md)) signs in through the same OAuth apps. Nothing extra has to be registered or
+configured; users point it at your server with `aicialnote-mcp login --server https://notes.example.com`.
+
+```
+program ── listens on 127.0.0.1:<port>, opens the browser at
+           /auth/google/login?device_port=<port>&device_challenge=<sha256 of a verifier>&device_state=<random>
+AicialNote ── confirmation page with a code; Set-Cookie: an_dev_ask=<sealed request>; SameSite=Strict
+browser ── POST /auth/google/device-confirm (the Continue button) ──▶ redirect ──▶ Google consent
+Google ── code ──▶ /auth/google/callback ── redirect ──▶
+           http://127.0.0.1:<port>/callback?grant=<sealed, 2 minutes>&state=<random>
+program ── POST /auth/device/session {grant, verifier} ──▶ sealed session, saved in ~/.aicialnote/mcp-login.json
+program ── POST /auth/google/device-token (Authorization: Bearer <session>) ──▶ access token + renewed session
+program ── access token ──▶ googleapis.com (directly)
+```
+
+- Nothing goes to the provider until the user presses Continue on the confirmation page. The button needs the
+  `SameSite=Strict` cookie that page set, so a link or another site cannot press it.
+- The grant can only be delivered to the loopback address, and it is useless without the verifier, which never
+  passes through the browser.
+- The browser gets no session cookie from this flow, and a device session is not accepted as a cookie (or the
+  reverse). A device session expires after 90 days without use.
+- The confirmation page sends its own `Content-Security-Policy`, which allows the form to continue to the
+  provider's sign-in host. If your reverse proxy overwrites that header, Continue is blocked by the browser.
+- Your reverse proxy must pass the `Authorization` header on `/auth/` through, which is the default.

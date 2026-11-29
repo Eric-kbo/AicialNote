@@ -33,6 +33,10 @@ type flowState struct {
 	Provider string `json:"p"`
 	State    string `json:"s"`
 	Verifier string `json:"v"`
+	// Set when a local program (the MCP server) started the sign-in; see device.go.
+	DevicePort      int    `json:"dp,omitempty"`
+	DeviceChallenge string `json:"dc,omitempty"`
+	DeviceState     string `json:"ds,omitempty"`
 }
 
 type sessionState struct {
@@ -62,6 +66,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/{provider}/callback", h.callback)
 	mux.HandleFunc("POST /auth/{provider}/token", h.token)
 	mux.HandleFunc("POST /auth/{provider}/logout", h.logout)
+	mux.HandleFunc("POST /auth/{provider}/device-confirm", h.deviceConfirm)
+	mux.HandleFunc("POST /auth/device/session", h.deviceSession)
+	mux.HandleFunc("POST /auth/{provider}/device-token", h.deviceToken)
 }
 
 func (h *Handler) listProviders(w http.ResponseWriter, _ *http.Request) {
@@ -82,7 +89,17 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	flow := flowState{Provider: p.ID, State: oauth2.GenerateVerifier(), Verifier: oauth2.GenerateVerifier()}
+	if q := r.URL.Query(); q.Has("device_port") || q.Has("device_challenge") || q.Has("device_state") {
+		// A local program asks for access. Nothing happens until the user confirms it on a page of ours.
+		h.deviceAsk(w, r, p)
+		return
+	}
+	h.startFlow(w, r, p, flowState{Provider: p.ID})
+}
+
+// startFlow sends the browser to the provider. The caller fills in everything but the secrets.
+func (h *Handler) startFlow(w http.ResponseWriter, r *http.Request, p *Provider, flow flowState) {
+	flow.State, flow.Verifier = oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
 	// Lax: the cookie has to survive the top-level redirect back from the provider.
 	err := h.sealer.Set(w, flowCookie, flow, session.CookieOptions{Path: cookiePath, TTL: flowTTL, SameSite: http.SameSiteLaxMode})
 	if err != nil {
@@ -112,11 +129,11 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
 		// e.g. access_denied when the user cancels
-		h.fail(w, r, e, nil)
+		h.failFlow(w, r, flow, e, nil)
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(flow.State)) != 1 {
-		h.fail(w, r, "state", nil)
+		h.failFlow(w, r, flow, "state", nil)
 		return
 	}
 
@@ -124,21 +141,26 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	tok, err := p.OAuth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(flow.Verifier))
 	if err != nil {
-		h.fail(w, r, "exchange", err)
+		h.failFlow(w, r, flow, "exchange", err)
 		return
 	}
 	if missing := p.missingScopes(tok); len(missing) > 0 {
 		// Don't create a session that can sign in but can't reach the drive.
-		h.fail(w, r, "missing_scope", nil)
+		h.failFlow(w, r, flow, "missing_scope", nil)
 		return
 	}
 	if tok.RefreshToken == "" {
-		h.fail(w, r, "no_refresh_token", nil)
+		h.failFlow(w, r, flow, "no_refresh_token", nil)
 		return
 	}
 	account, err := accountFromToken(p.ID, tok)
 	if err != nil {
-		h.fail(w, r, "identity", err)
+		h.failFlow(w, r, flow, "identity", err)
+		return
+	}
+	if flow.DevicePort != 0 {
+		// The browser gets no session: the sign-in belongs to the local program that asked for it.
+		h.finishDevice(w, r, flow, sessionState{RefreshToken: tok.RefreshToken, Account: account})
 		return
 	}
 	if err := h.saveSession(w, p.ID, sessionState{RefreshToken: tok.RefreshToken, Account: account}); err != nil {
