@@ -19,9 +19,9 @@
     "i18n:report": "node scripts/i18n-report.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.6",
-    "playwright": "^1.65.0",
+    "@biomejs/biome": "^2.6.9",
+    "playwright": "^1.65.1",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }
