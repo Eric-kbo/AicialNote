@@ -186,3 +186,91 @@ constraint.
 - **Not done yet:** right-to-left layouts. `<html dir>` is already set, but the components still use physical
   Tailwind classes (`ml-`, `pr-`, `left-`). Switch them to logical ones (`ms-`, `pe-`, `start-`) before shipping
   Arabic, Hebrew or Persian. Smart paste still only recognises Chinese and English labels.
+
+## D18. AI assistants reach the vault through a local MCP server (2026-11-26)
+
+- **Decision:** `packages/mcp` is a Model Context Protocol server that runs on the user's own computer (stdio) and
+  reads and writes the vault folder with `node:fs`. It reuses `VaultRemote`, smart paste and the note tree from
+  core, so history, trash and the format rules are the same code as in the web app. Setup and tools:
+  [mcp.md](mcp.md).
+- **Why local:** the owner wants to hand accounts to an assistant and ask for them back later. A hosted (remote) MCP
+  server would have to hold drive tokens and read user data on our server, which breaks D1 and D3. A local process
+  keeps both: nothing passes through aicialnotes.com.
+- **Rejected:** a hosted MCP endpoint (the only kind web-only assistants can use).
+- **Signing in from the local program (the owner asked for it the same day):** `aicialnote-mcp login` opens the
+  browser, and the MCP server then uses the same Google Drive / OneDrive adapters as the web app, so no desktop
+  sync client is needed. The OAuth broker gained a "device" variant of its flow (`server/internal/auth/device.go`):
+  the callback redirects to `http://127.0.0.1:<port>` with a sealed grant that lives two minutes, and the program
+  trades the grant plus a verifier (PKCE-style; only its SHA-256 went through the browser) for a sealed session.
+  That session is sent as a bearer token to get access tokens, and a renewed one comes back each time. The broker
+  stays stateless and still sees no user data (D1, D3 hold). No new OAuth client or redirect URI is needed. A device
+  session and a browser cookie are sealed under different names, so neither works as the other.
+  - **Rejected:** putting the session itself in the redirect (it would sit in the browser history), and a separate
+    "desktop" OAuth client built into the program (every self-hoster would have to register a second app per
+    provider, and the hosted site and the program would each see only the files their own Google client created,
+    because `drive.file` is per client).
+  - **Cost:** the session file on the user's disk is as good as the cookie in their browser.
+- **Hardening before opening it to users (same day, the owner asked for more).** Each item answers one concrete
+  way things go wrong:
+  - _Nobody can tell afterwards what the assistant did._ Every secret read and every change goes to a local audit
+    log that holds ids and names only. It restricts nothing.
+  - **Built and removed the same day:** a tag that limits which accounts give out secrets (`--secrets-tag`) and an
+    hourly cap on accounts read (`--secret-limit`). The owner rejected limits at the level of what the assistant
+    may do with the vault: the assistant should be able to operate the whole notebook, and safety should come from
+    the layer below (how data is stored and moved), not from rules about accounts. Don't bring these back without
+    asking.
+  - _A sign-in the user did not mean._ A device sign-in first shows a page of ours that names what is happening
+    and a code the program also prints. Continue is a same-site POST that needs a `SameSite=Strict` cookie set by
+    that page, so a link, a redirect or another site cannot press it. The callback echoes a random state, and the
+    program ignores anything else that reaches its listener.
+  - _The session file is copied._ On Windows it is encrypted with DPAPI for the user's account, through a fixed
+    PowerShell script with the secret on stdin; a copy is useless on another machine or user. Device sessions last
+    90 days without use instead of the cookie's 400.
+  - **Not done, and why:** asking the user to approve each secret read (MCP elicitation) is the strongest answer
+    to prompt injection, but few clients support it and the owner wants no interruptions; it fits as an opt-in
+    later. macOS Keychain and libsecret need the secret on a command line or extra software. A stolen session
+    cannot be revoked by the broker, because it keeps no state; the user revokes at the provider. Encrypting the
+    vault itself is D6.
+  - **Honest limits:** none of this protects against a program already running as the user, an assistant misusing
+    a secret it was allowed to read, or the assistant's vendor.
+- **Three access modes for passwords and 2FA (decided 2026-11-30).** The owner's words: "三种选择，完全访问，手动审核，
+  和拒绝权限". Everything that is not a password or 2FA is the assistant's to read and write in every mode.
+  - **Full access:** operations on passwords and 2FA just happen. **Manual review:** each one waits for the user's
+    confirmation; this is the mode until the user chooses. **No access:** each one is refused and nobody is asked.
+  - An operation on passwords means: reading a password or 2FA code; saving accounts that contain one; changing
+    or removing one; deleting an account that has one.
+  - The mode is chosen when the vault is connected (`login` ends on a page with the three modes) and with
+    `aicialnote-mcp access` afterwards. It is stored per vault in `~/.aicialnote/mcp-access.json` and read on
+    every check, so a change works at once. `access review` / `access deny` set it directly; full access can
+    only be picked on the page, where its consequences are written on the button. `--access` forces a mode for
+    setups with nobody to ask.
+  - In manual review the question is asked with MCP elicitation: the client shows a dialog naming the exact
+    operation, and the tool call waits. Answers: allow, don't allow, or allow and switch to full access (the way
+    out for someone tired of being asked, without a trip to the terminal). A client without elicitation gets the
+    same question on a page in the browser, served from `127.0.0.1` under a random path, for about 50 seconds;
+    unanswered means refused.
+  - The assistant has no tool that reads or changes the mode's setting, and the answer never travels through the
+    conversation, which is the one channel the assistant writes to.
+  - `get_account` returns secrets only with `include_secrets: true`. Without that, every look at an account
+    would raise a dialog in manual review, and passwords would enter the conversation when nobody needed them.
+  - The check runs before anything is read or written (accounts are built on scratch items, a change is tried on
+    a copy), so a "no" leaves no file, no history copy and no reserved id.
+  - It is the user's decision about the assistant, not a security boundary against a program running as the
+    user, which could read the vault itself.
+  - **Tried and replaced within five days**, each at the owner's direction: a per-account tag and an hourly cap
+    (11-26, "no limits at the business level"); one permission for reading, given once in the browser (11-27);
+    per-operation dialogs with once / session / always, and reading and writing as separate kinds (11-30); a
+    one-time "accept the risks" choice on top of that (11-30). The three modes replaced all of it because they
+    can be explained in one sentence each.
+  - **Rejected:** relying on the client's own "allow this tool?" prompt (the user turns it off with one click and
+    the server cannot tell), confirming in the chat, and putting the choice on the server's sign-in page (folder
+    vaults never sign in).
+- **What allowing means.** Whatever an assistant reads goes to its vendor, and an assistant can be steered by
+  text it reads elsewhere (prompt injection), so the tools are shaped to limit what one bad call can leak: search
+  never returns secrets (the same rule as the search index), details are read one account at a time, there is no
+  bulk export, and a 2FA secret is never returned, only the current code.
+- **Conflicts are re-applied, not local-wins.** A tool call is a small change ("set this field"), so on a conflict
+  it is applied again to the newer file, and both edits survive. Display ids are reserved in `vault.json` with a
+  conditional write before any item is written.
+- **Not included:** deleting and moving notebooks, sections and pages. The unfiling and subtree rules for that live
+  in the web app's `commands.ts`.

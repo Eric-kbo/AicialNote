@@ -9,6 +9,7 @@ Read this before changing anything. It is written for both human contributors an
 | [docs/data-format.md](docs/data-format.md)   | The on-drive file format, which is a public contract                                       |
 | [docs/design.md](docs/design.md)             | UI principles and design tokens                                                            |
 | [docs/self-hosting.md](docs/self-hosting.md) | OAuth app registration, env vars, deployment                                               |
+| [docs/mcp.md](docs/mcp.md)                   | The local MCP server for AI assistants: setup, tools, what is hidden from the assistant    |
 
 ## What this is
 
@@ -34,6 +35,7 @@ pnpm smoke              # Playwright end-to-end checks in demo mode, needs `pnpm
 pnpm screenshots [dir]  # light/dark and zh/en screenshots, needs `pnpm dev` running
 pnpm build              # web build embedded into server/bin/aicialnote(.exe)
 pnpm build:linux        # same, cross-compiled: server/bin/aicialnote-linux-amd64
+pnpm build:mcp          # the MCP server as one file: packages/mcp/dist/aicialnote-mcp.mjs
 ```
 
 A change counts as done only when `lint`, `typecheck` and `test` pass. For UI changes, `smoke` must also pass and you
@@ -51,12 +53,19 @@ packages/core/src      schema.ts (zod, on-drive format)   templates.ts   item.ts
                        notes.ts (notebook/section/page tree, order keys, move rules, page → Markdown)
                        backup.ts (export file, import parsing and merge plan)
 packages/storage/src   types.ts (adapter contract)   memory / local-folder / onedrive / google-drive   http.ts
+packages/mcp/src       cli.ts (flags, where the vault is)   server.ts (tool schemas and descriptions)
+                       handlers.ts (what each tool does, secret masking)   vault.ts (reads/writes via VaultRemote)
+                       node-folder.ts (node:fs adapter, atomic writes)   markdown.ts (Markdown → page body)
+                       login.ts (browser sign-in, loopback listener)   cloud.ts (session file, token refresh)
+                       protect.ts (DPAPI for the session file)   audit.ts (local audit log)
+                       grant.ts (access modes for passwords: full / review / deny, the gate, the browser pages)
 web/src                session.tsx (which storage)   data/db.ts (Dexie)   data/sync.ts (SyncEngine)
                        data/vault.tsx (hooks + mutations)   data/auth.ts   data/demo.ts
                        pages/ (Connect, List, Detail, Notes)   components/ (FieldRow, CardView, PasteDialog,
                        DataDialogs = export/import, …)   i18n/ (message.ts, languages.ts, locales/)   lib/links.ts (repo URL, site host, contact email)
                        components/notes/ (Sidebar, PagesPane, PageEditor = Tiptap, lazy-loaded)   lib/dnd.ts   lib/prefs.ts
-server/                cmd/aicialnote   internal/auth (handler, providers, refresh)   internal/session (cookie sealer)
+server/                cmd/aicialnote   internal/auth (handler, providers, refresh, device = sign-in for the MCP server)
+                       internal/session (cookie sealer)
                        internal/webui (embedded SPA)   internal/httpx (CSP, headers)   internal/config
 scripts/               build.mjs   smoke.mjs   screenshots.mjs
 ```
@@ -81,6 +90,18 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
    `web/public/theme.js`. If the browser must reach a new external host, add it to `connect-src` in
    `server/internal/httpx/middleware.go`.
 7. **Secrets stay out of the search index.** `searchText()` skips `password` and `totp` fields.
+8. **In the MCP server, passwords and 2FA follow the access mode the user chose: full access, manual review or
+   no access. Nothing else is restricted.** Reading one, saving accounts that contain one, changing or removing
+   one, and deleting an account that has one all go through `permit()` in `handlers.ts` before anything is read or
+   written. In manual review the question is shown by the client (MCP elicitation, `clientPrompt` in `server.ts`)
+   or, failing that, on a page in the browser (`grant.ts`); the answer never comes through the chat, and no tool
+   lets the assistant read or change the mode. A new tool that touches secret fields must call `permit()` too.
+   The server never returns secrets from search, never echoes
+   them after a write, and never returns a 2FA secret, only the current code. It stays a local process: no hosted
+   endpoint, and the Go server only signs it in and renews its tokens, exactly as for the browser (decisions D18).
+   A device sign-in may only ever redirect to `http://127.0.0.1:<port>`, and only after a click on the
+   confirmation page. Don't add rules about which accounts or how many the assistant may touch, and don't ask
+   about operations that leave passwords and 2FA alone: the owner rejected both (D18).
 
 ## Gotchas learned the hard way
 
@@ -163,6 +184,30 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
 - Known labels are every template label in every drive language plus the aliases, so "copy card" round-trips
   (there is a test for it). When a label maps to two roles (`地址` = host or postal address), the value decides.
 
+**MCP server (`packages/mcp`)**
+
+- stdout carries the protocol. Anything meant for a person goes to stderr, or the client drops the connection.
+- Results of a write are shown by label with secrets masked (`detail(item, snap, false)`), even when secrets are
+  enabled. The assistant just supplied them, and an echo would put them in the transcript a second time.
+- Markdown markers inside a word are literal (`a*b*c`, `my_user_name`). Pages hold passwords, and a parser that eats
+  an asterisk loses data.
+- `packages/storage` is bundled into the browser, so `node:fs` code stays in `packages/mcp`.
+- The package is published as `aicialnote-mcp` and must stay installable alone: everything is bundled into
+  `dist/aicialnote-mcp.mjs`, so all its dependencies are `devDependencies`. A `dependencies` entry on a workspace
+  package breaks `npx` for every user. The version lives only in `package.json`; `build.mjs` injects it. To check
+  a release: `npm pack`, install the tarball in an empty folder outside the repo, run it with `npx`.
+- Never point a test or a manual run at a real vault folder. Use `MemoryAdapter` or a temp directory. Without
+  `--folder`, the CLI searches the usual locations and will find a real vault (it found `E:\AicialNote` here).
+- Checks that would refuse a write (an unknown status, an unknown template) run before `createItems`, which reserves
+  display ids first. A throw inside a builder leaves a half-saved batch.
+- The device-flow confirm code is computed on both sides (`DeviceCode` in Go, `deviceCode` in `login.ts`). Both
+  tests pin the same vector; change them together.
+- The site sends `Referrer-Policy: no-referrer`, so a same-origin form POST arrives with `Origin: null`. Don't
+  require `Origin` to equal the site on form routes; `device-confirm` checks `Sec-Fetch-Site` and relies on the
+  `SameSite=Strict` cookie. Only a real browser shows this, curl does not.
+- Browsers apply CSP `form-action` to the redirects of a form post. The confirmation page sets its own CSP that
+  names the provider's sign-in host; the site-wide `form-action 'self'` would block Continue.
+
 **Editing UX**
 
 - `Enter` jumps to the next **empty** field (fast filling). `Tab` moves to the next field. Blur saves. `Esc` cancels.
@@ -175,6 +220,10 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
   YAML.
 - Bash heredocs containing quotes, and Python string replacements containing `\s` / `\/`, corrupted regex source
   several times. Edit code with the editor tools rather than shell text substitution.
+- The same goes for Markdown and anything else with backticks. Inside a double-quoted shell argument (`node -e "…"`)
+  the shell **runs** whatever sits between backticks before the script starts. A doc edit done that way executed
+  `npx aicialnote-mcp access` and a dozen other fragments. Never put text containing backticks or `${…}` in a
+  shell command; use the editor tools, even for a one-line change.
 - `server/internal/webui/dist/` is overwritten by `pnpm build`. Only `.gitkeep` is tracked.
 - For test selectors, prefer data attributes (for example `data-field-row`) over Tailwind classes such as
   `group/row`. The `/` in those class names breaks CSS selectors.

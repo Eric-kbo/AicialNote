@@ -24,7 +24,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       # Go tests run in the server job; `pnpm test` would run them here too.
-      - run: pnpm --filter @aicialnote/core --filter @aicialnote/storage test
+      - run: pnpm --filter @aicialnote/core --filter @aicialnote/storage --filter aicialnote-mcp test
+      - run: pnpm build:mcp
       - run: pnpm --filter @aicialnote/web build
 
   server:

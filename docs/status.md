@@ -1,6 +1,6 @@
 # Status
 
-Last updated: **2026-11-11**, when the repository was prepared for its public release (AGPL-3.0, see D12). Update this file whenever something here changes.
+Last updated: **2026-11-26**, when the local MCP server was added (D18). Update this file whenever something here changes.
 
 ## Where it stands
 
@@ -20,12 +20,25 @@ one location per account; deleting a list/section unfiles its accounts instead o
 inside sections (there is no "account section" kind); existing accounts start unfiled. Team use and a database backend were discussed and
 deliberately deferred; the owner wants the frontend usable first.
 
+A local MCP server (`packages/mcp`, [mcp.md](mcp.md), D18) lets AI assistants save and look up accounts and notes. It
+reaches the vault in Google Drive or OneDrive after `aicialnote-mcp login` (a browser sign-in through the broker's
+new device flow), or as a folder on this computer. For passwords and 2FA the user chooses one of three modes: full
+access, manual review (every operation is confirmed in the assistant) or no access. Everything else is open.
+
 ### Verified
 
 - Unit tests (`pnpm test`):
   - 46 for core: format, TOTP against RFC 6238 vectors, smart paste, history/trash/readable rules, the note tree
     (ordering, flattening, depth limits, move/indent/outdent rules), page → Markdown/plain text, and the backup
     format and import rules (newer-wins, display-id renumbering, unfiling lost locations, newer format refused).
+  - 67 for the MCP server: the Node folder adapter against the adapter contract, Markdown → page body, the tools
+    (secrets never in search or in echoes, history on every change, conflict re-apply, trash, display-id
+    reservation, newer-format refusal) including calls over the protocol, the audit log, the browser sign-in
+    against a fake broker, the DPAPI-encrypted session file (Windows only; that test is skipped elsewhere), and
+    the three access modes for passwords and 2FA: full access never asks, manual review asks about every read,
+    add, change and delete and writes nothing on a "no", no access refuses without asking, and nothing else is
+    ever asked about. The confirmation is tested over the real protocol with a test client (MCP elicitation) and
+    on the browser page that replaces it in clients without elicitation.
   - 9 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
     409/412 handling and the 401-refresh-once path.
   - Go: the full login → callback → token flow against a fake identity provider, PKCE/state, cookie flags,
@@ -55,6 +68,14 @@ deliberately deferred; the owner wants the frontend usable first.
 
 ### Not verified yet
 
+- **The MCP server inside a real assistant** (Claude Desktop, Cursor …) and against a folder that a desktop sync
+  client is syncing. So far it has been driven end to end over stdio only by the SDK's own client.
+- **`aicialnote-mcp login` with a real Google or Microsoft account.** The broker's device flow is covered by Go
+  tests against a fake identity provider, the program's side by tests against a fake broker, and the confirmation
+  page was opened in Chrome against a locally built binary (light, dark, zh, en, narrow; Continue reaches Google's
+  sign-in). Nobody has clicked through a real consent screen with it yet, and the deployed server needs this
+  version before it can work. Check on the deployed site that nginx does not overwrite the page's own
+  `Content-Security-Policy`.
 - **Real Google Drive and OneDrive sign-in and sync.** The adapters have only been tested against mocks. Expect to fix
   small API details on first contact.
 - The local folder **picker dialog** itself and a folder that a desktop sync client (OneDrive, Google Drive for
@@ -84,9 +105,13 @@ deliberately deferred; the owner wants the frontend usable first.
 9. Team use (discussed 2026-11-08, deferred): either a shared synced folder, a shared cloud folder (needs broader
    OAuth scopes), or a separate database backend behind a domain-level `VaultBackend` interface with capability
    flags. Field-level merge would be needed for concurrent edits.
-10. Later: optional encryption (D6), a mirror to a second drive, an offline HTML export viewer, and desktop/mobile
+10. MCP, next round (D18): publish `aicialnote-mcp` to npm (the package is ready and was verified from a packed
+    tarball in a clean folder through `npx`; publishing needs the owner's npm login: `cd packages/mcp && npm
+    publish`), try `login` against the deployed server with a real Google and a real Microsoft account, a "Connect
+    an AI assistant" page in the web app with copy-ready configuration, and note deletion.
+11. Later: optional encryption (D6), a mirror to a second drive, an offline HTML export viewer, and desktop/mobile
     builds.
-11. More languages (D17). Twelve shipped on 2026-11-11 besides zh and en. To add one: `web/src/i18n/locales/<tag>.json`,
+12. More languages (D17). Twelve shipped on 2026-11-11 besides zh and en. To add one: `web/src/i18n/locales/<tag>.json`,
     an entry in `EXTRA` (`web/src/i18n/languages.ts`), and `packages/core/src/locales/<tag>.ts` registered in its
     `index.ts` (the core test lists the labels it needs). The translations were machine-written and have not been
     reviewed by native speakers yet. Before right-to-left languages (Arabic, Hebrew, Persian), switch components to
