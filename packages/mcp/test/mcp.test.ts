@@ -113,8 +113,8 @@ describe('reading accounts', () => {
       return ctx
     })
 
-  it('hides passwords and 2FA unless the owner enabled them', async () => {
-    const { tools } = await seed(NO_SECRETS)
+  it('returns an account without its secrets unless they are asked for', async () => {
+    const { tools } = await seed(FULL)
     const account = await tools.getAccount({ id: 'ID-0001' })
     expect(account.cards[0]!.fields).toEqual([
       { label: '邮箱', type: 'email', value: 'linda@gmail.com' },
@@ -122,12 +122,24 @@ describe('reading accounts', () => {
       { label: '2FA', type: 'totp', hidden: true },
       { label: '辅助邮箱', type: 'email', value: 'backup@outlook.com' },
     ])
-    await expect(tools.getTotpCodes({ id: 'ID-0001' })).rejects.toThrow(/Hidden/)
+    expect(account).toMatchObject({ secrets: expect.stringMatching(/include_secrets/) })
   })
 
-  it('returns the password and the current 2FA code when enabled, but never the 2FA secret', async () => {
+  it('refuses every operation on secrets when there is no way to ask the user', async () => {
+    const { vault } = await seed(FULL)
+    // No --allow-secrets and no gate: what the server does when it cannot reach a person.
+    const tools = createHandlers(vault, NO_SECRETS)
+    const account = await tools.getAccount({ id: 'ID-0001', include_secrets: true })
+    expect(account.cards[0]!.fields[1]).toEqual({ label: '密码', type: 'password', hidden: true })
+    await expect(tools.getTotpCodes({ id: 'ID-0001' })).rejects.toThrow(/Not allowed/)
+    await expect(tools.addAccounts({ text: 'x@gmail.com----pw' })).rejects.toThrow(/Not allowed/)
+    await expect(tools.deleteAccount({ id: 'ID-0001' })).rejects.toThrow(/Not allowed/)
+    await tools.updateAccount({ id: 'ID-0001', status: 'banned' })
+  })
+
+  it('returns the password and the current 2FA code when asked, but never the 2FA secret', async () => {
     const { tools } = await seed(FULL)
-    const account = await tools.getAccount({ id: '1' })
+    const account = await tools.getAccount({ id: '1', include_secrets: true })
     const [, password, twoFactor] = account.cards[0]!.fields
     expect(password).toEqual({ label: '密码', type: 'password', value: 'Pw-One!' })
     expect(twoFactor).toMatchObject({ label: '2FA', type: 'totp', code: expect.stringMatching(/^\d{6}$/) })
@@ -287,7 +299,7 @@ describe('audit', () => {
     await tools.addAccounts({ text: `user1@gmail.com----Secret-1!----r1@x.com----${TOTP_SECRET}` })
     await tools.addAccounts({ text: 'new@gmail.com----Brand-New-Pw' })
     await tools.updateAccount({ id: 'ID-0002', fields: [{ label: '密码', value: 'Changed-Pw' }], status: 'banned' })
-    await tools.getAccount({ id: 'ID-0001' })
+    await tools.getAccount({ id: 'ID-0001', include_secrets: true })
     await tools.getTotpCodes({ id: 'ID-0001' })
     await tools.deleteAccount({ id: 'ID-0002' })
     expect(log).toEqual([
@@ -310,7 +322,10 @@ describe('audit', () => {
       accounts: [{ name: '收货地址', fields: [{ label: '地址', value: '北京市朝阳区 1 号' }] }],
     })
     const log: AuditEntry[] = []
-    await createHandlers(vault, NO_SECRETS, (entry) => log.push(entry)).getAccount({ id: 'ID-0001' })
+    await createHandlers(vault, NO_SECRETS, (entry) => log.push(entry)).getAccount({
+      id: 'ID-0001',
+      include_secrets: true,
+    })
     await createHandlers(vault, FULL, (entry) => log.push(entry)).getAccount({ id: 'ID-0002' })
     expect(log).toEqual([])
   })
@@ -380,7 +395,6 @@ describe('over the protocol', () => {
       'search_accounts',
       'get_account',
       'get_totp_code',
-      'request_secret_access',
       'list_notes',
       'search_notes',
       'read_page',
@@ -401,7 +415,9 @@ describe('over the protocol', () => {
     const { client } = await connect(FULL, storage)
     const added = await client.callTool({ name: 'add_accounts', arguments: { text: 'a@gmail.com----pw-9' } })
     expect(added.isError).toBeFalsy()
-    const got = JSON.parse(textOf(await client.callTool({ name: 'get_account', arguments: { id: 'ID-0001' } })))
+    const got = JSON.parse(
+      textOf(await client.callTool({ name: 'get_account', arguments: { id: 'ID-0001', include_secrets: true } })),
+    )
     expect(got.cards[0].fields[1]).toEqual({ label: 'Password', type: 'password', value: 'pw-9' })
     const bad = await client.callTool({ name: 'get_account', arguments: { id: 'ID-0002' } })
     expect(bad.isError).toBe(true)

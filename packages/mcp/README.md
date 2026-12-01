@@ -16,8 +16,9 @@ VS Code, Codex CLI, Gemini CLI …).
 npx aicialnote-mcp login
 ```
 
-Your browser opens a page that shows a code; continue only if it matches the code in the terminal. If your vault is
-a folder on this computer, skip this step and add `"--folder", "/path/to/AicialNote"` to the arguments below.
+Your browser opens a page that shows a code; continue only if it matches the code in the terminal. Signing in ends
+with one choice: what the assistant may do with passwords (full access, manual review, or no access). If your
+vault is a folder on this computer, skip this step and add `"--folder", "/path/to/AicialNote"` to the arguments below.
 
 **2. Add it to your assistant.** Most clients take this JSON:
 
@@ -38,19 +39,26 @@ Claude Code: `claude mcp add aicialnote -- npx -y aicialnote-mcp`
 
 ## Passwords
 
-The assistant can read and write everything in the vault, with one exception: **passwords and 2FA codes need your
-permission, given once.** The first time a task needs one, a page opens in your browser and you choose: allow, allow
-for this session only, or don't allow. Until then those fields show as hidden.
+The assistant can read and write everything in the vault that is not a password. For passwords and 2FA you choose
+one of three modes, when you sign in or with `npx aicialnote-mcp access`:
+
+| Mode              | What it means                                                                           |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| **Full access**   | The assistant reads, adds, changes and deletes passwords and 2FA without asking.        |
+| **Manual review** | Every such operation waits for you to confirm it, in a dialog your assistant shows you. |
+| **No access**     | The assistant cannot touch passwords and 2FA, and does not ask.                         |
+
+Manual review is the mode until you choose. You confirm in the dialog, never in the chat; clients that cannot show
+one open a page in your browser instead.
 
 ```sh
-npx aicialnote-mcp authorize   # decide ahead of time
-npx aicialnote-mcp revoke      # turn it off again, at once
+npx aicialnote-mcp access      # choose the mode (opens a page in your browser)
 npx aicialnote-mcp audit       # what the assistant read and changed lately
-npx aicialnote-mcp --check     # which vault is used, and what is allowed
+npx aicialnote-mcp --check     # which vault is used, and the current mode
 ```
 
-Whatever an assistant reads is sent to the company that runs it. Allow passwords only for an assistant you would
-hand them to.
+Whatever an assistant reads is sent to the company that runs it. Choose full access only for an assistant you would
+hand your passwords to.
 
 ## Your data stays safe
 

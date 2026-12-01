@@ -22,8 +22,8 @@ deliberately deferred; the owner wants the frontend usable first.
 
 A local MCP server (`packages/mcp`, [mcp.md](mcp.md), D18) lets AI assistants save and look up accounts and notes. It
 reaches the vault in Google Drive or OneDrive after `aicialnote-mcp login` (a browser sign-in through the broker's
-new device flow), or as a folder on this computer. Passwords and 2FA codes are hidden from the assistant unless the
-server is started with `--allow-secrets`.
+new device flow), or as a folder on this computer. For passwords and 2FA the user chooses one of three modes: full
+access, manual review (every operation is confirmed in the assistant) or no access. Everything else is open.
 
 ### Verified
 
@@ -31,12 +31,14 @@ server is started with `--allow-secrets`.
   - 46 for core: format, TOTP against RFC 6238 vectors, smart paste, history/trash/readable rules, the note tree
     (ordering, flattening, depth limits, move/indent/outdent rules), page → Markdown/plain text, and the backup
     format and import rules (newer-wins, display-id renumbering, unfiling lost locations, newer format refused).
-  - 54 for the MCP server: the Node folder adapter against the adapter contract, Markdown → page body, the tools
-    (secrets hidden by default and never in search or in echoes, history on every change, conflict re-apply,
-    trash, display-id reservation, newer-format refusal) including calls over the protocol, the audit log, the
-    browser sign-in against a fake broker, the DPAPI-encrypted session file (Windows only; that test is skipped
-    elsewhere), and the permission for passwords (the consent page, allow / session / deny, a late answer,
-    revoke). The consent page was also opened in Chrome: light, dark, zh, en, narrow, every button pressed.
+  - 67 for the MCP server: the Node folder adapter against the adapter contract, Markdown → page body, the tools
+    (secrets never in search or in echoes, history on every change, conflict re-apply, trash, display-id
+    reservation, newer-format refusal) including calls over the protocol, the audit log, the browser sign-in
+    against a fake broker, the DPAPI-encrypted session file (Windows only; that test is skipped elsewhere), and
+    the three access modes for passwords and 2FA: full access never asks, manual review asks about every read,
+    add, change and delete and writes nothing on a "no", no access refuses without asking, and nothing else is
+    ever asked about. The confirmation is tested over the real protocol with a test client (MCP elicitation) and
+    on the browser page that replaces it in clients without elicitation.
   - 9 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
     409/412 handling and the 401-refresh-once path.
   - Go: the full login → callback → token flow against a fake identity provider, PKCE/state, cookie flags,

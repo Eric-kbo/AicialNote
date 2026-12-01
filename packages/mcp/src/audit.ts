@@ -48,8 +48,9 @@ export function createAuditLog(file: string, log: (line: string) => void, now: (
 const LABELS: Record<AuditEntry['action'], string> = {
   read_secrets: 'read password / 2FA',
   read_2fa_code: 'read 2FA code',
-  secrets_allowed: 'user ALLOWED secrets',
-  secrets_denied: 'user refused secrets',
+  confirmed: 'user confirmed',
+  refused: 'user REFUSED',
+  access_mode: 'access mode set',
   add: 'added',
   update: 'changed',
   delete: 'deleted',

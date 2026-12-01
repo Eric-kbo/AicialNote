@@ -233,24 +233,38 @@ constraint.
     vault itself is D6.
   - **Honest limits:** none of this protects against a program already running as the user, an assistant misusing
     a secret it was allowed to read, or the assistant's vendor.
-- **Passwords need the user's permission, given once (decided 2026-11-27).** The owner's line: everything without
-  a password is the assistant's to read and write; passwords and 2FA get one separate authorisation that the user
-  sees, after which a user who wants to hand everything over is not asked again. So:
-  - Until allowed, password and 2FA fields come back as `hidden`, and nothing else is held back.
-  - The assistant asks with the `request_secret_access` tool. The server opens a page in the user's browser,
-    served from `127.0.0.1` under a random path, naming the assistant and the vault. The answer is given there,
-    never in the chat, because the chat is the one place the assistant can write. Choices: allow (remembered per
-    vault in `~/.aicialnote/mcp-secrets.json`), this session only (in memory), don't allow.
-  - The tool waits 45 seconds and then reports "not answered yet", because MCP clients time tool calls out; the
-    page stays open for five minutes and a late answer counts.
-  - `authorize` / `revoke` do the same from a terminal; revoke works at once because the grant file is read on
-    every check. `--allow-secrets` remains as the no-browser way to say yes in advance.
-  - This is the one "ask the user" step in the product, and it is about consent, not about limiting what an
-    allowed assistant can do. It is not a security boundary against a program running as the user (which could
-    read the vault itself, or post to the loopback page if it found the path).
-  - **Rejected:** asking per account or per read (interruptions; the owner wants delegation to be possible),
-    answering in the chat or through MCP elicitation (the assistant's own channel; uneven client support), and
-    putting the choice on the server's sign-in page (folder vaults never sign in).
+- **Three access modes for passwords and 2FA (decided 2026-11-30).** The owner's words: "三种选择，完全访问，手动审核，
+  和拒绝权限". Everything that is not a password or 2FA is the assistant's to read and write in every mode.
+  - **Full access:** operations on passwords and 2FA just happen. **Manual review:** each one waits for the user's
+    confirmation; this is the mode until the user chooses. **No access:** each one is refused and nobody is asked.
+  - An operation on passwords means: reading a password or 2FA code; saving accounts that contain one; changing
+    or removing one; deleting an account that has one.
+  - The mode is chosen when the vault is connected (`login` ends on a page with the three modes) and with
+    `aicialnote-mcp access` afterwards. It is stored per vault in `~/.aicialnote/mcp-access.json` and read on
+    every check, so a change works at once. `access review` / `access deny` set it directly; full access can
+    only be picked on the page, where its consequences are written on the button. `--access` forces a mode for
+    setups with nobody to ask.
+  - In manual review the question is asked with MCP elicitation: the client shows a dialog naming the exact
+    operation, and the tool call waits. Answers: allow, don't allow, or allow and switch to full access (the way
+    out for someone tired of being asked, without a trip to the terminal). A client without elicitation gets the
+    same question on a page in the browser, served from `127.0.0.1` under a random path, for about 50 seconds;
+    unanswered means refused.
+  - The assistant has no tool that reads or changes the mode's setting, and the answer never travels through the
+    conversation, which is the one channel the assistant writes to.
+  - `get_account` returns secrets only with `include_secrets: true`. Without that, every look at an account
+    would raise a dialog in manual review, and passwords would enter the conversation when nobody needed them.
+  - The check runs before anything is read or written (accounts are built on scratch items, a change is tried on
+    a copy), so a "no" leaves no file, no history copy and no reserved id.
+  - It is the user's decision about the assistant, not a security boundary against a program running as the
+    user, which could read the vault itself.
+  - **Tried and replaced within five days**, each at the owner's direction: a per-account tag and an hourly cap
+    (11-26, "no limits at the business level"); one permission for reading, given once in the browser (11-27);
+    per-operation dialogs with once / session / always, and reading and writing as separate kinds (11-30); a
+    one-time "accept the risks" choice on top of that (11-30). The three modes replaced all of it because they
+    can be explained in one sentence each.
+  - **Rejected:** relying on the client's own "allow this tool?" prompt (the user turns it off with one click and
+    the server cannot tell), confirming in the chat, and putting the choice on the server's sign-in page (folder
+    vaults never sign in).
 - **What allowing means.** Whatever an assistant reads goes to its vendor, and an assistant can be steered by
   text it reads elsewhere (prompt injection), so the tools are shaped to limit what one bad call can leak: search
   never returns secrets (the same rule as the search index), details are read one account at a time, there is no

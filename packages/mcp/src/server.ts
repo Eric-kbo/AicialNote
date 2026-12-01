@@ -2,6 +2,7 @@ import { TEMPLATES, UnsupportedVersionError } from '@aicialnote/core'
 import { AuthError, StorageError } from '@aicialnote/storage'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import type { Prompt } from './grant'
 import type { Access, Handlers } from './handlers'
 import { InputError, VaultMissingError } from './vault'
 
@@ -22,7 +23,7 @@ Saving: when the user gives you account details, call add_accounts. Pass their t
 
 Using: call search_accounts to find an account, then get_account for its details. Search results never contain passwords. A 2FA code is valid for seconds, so fetch it right before you need it.
 
-Passwords and 2FA codes: everything else in the vault is open to you, but these need the user's permission, given once on a page in their browser. Until then get_account shows them as hidden. Most tasks (finding, organising, updating status, notes) do not need them. When one does, tell the user and call request_secret_access.
+Passwords and 2FA: everything else in the vault is open to you. For operations on a password or 2FA (reading one, saving a new one, changing or removing one, deleting an account that has one) the user has chosen one of three modes, which vault_overview reports: full access (they just work), manual review (the user confirms each one in a dialog; your tool call simply waits for their answer), or no access (they are refused). You cannot change the mode and must not try to work around it. Most tasks (finding, organising, updating status, tags, notes) never touch a password. Ask for secrets only when the task needs them (include_secrets), say what you are about to do before you do it, and if the user says no, carry on without it.
 
 Rules:
 - Use what get_account returns for the task at hand. Do not repeat a password or a code in your reply unless the user asks to see it.
@@ -37,6 +38,7 @@ export function createServer(handlers: Handlers, options: ServerOptions): McpSer
 
   const reply = async (run: () => Promise<unknown>) => {
     try {
+      handlers.setClient(server.server.getClientVersion()?.name)
       const result = await run()
       const text = typeof result === 'string' ? result : JSON.stringify(result)
       return { content: [{ type: 'text' as const, text }] }
@@ -103,12 +105,19 @@ export function createServer(handlers: Handlers, options: ServerOptions): McpSer
     {
       title: 'Get one account',
       description:
-        'Everything stored for one account: every card and field. Passwords and 2FA are included only when the ' +
-        'user has allowed this assistant to read them; otherwise they are marked hidden and everything else is ' +
-        'still returned. Where a 2FA secret is stored you get the current code, never the secret itself. Call ' +
-        'it when the task needs this account, one account at a time. Every read of a secret is recorded for ' +
-        'the user.',
-      inputSchema: { id: accountId },
+        'Everything stored for one account: every card and field, with passwords and 2FA marked hidden. Pass ' +
+        'include_secrets: true only when the task needs the password or the 2FA code itself. Depending on the ' +
+        'access mode the user chose, they are asked to confirm first, or it is refused. You get the password ' +
+        'and the current 2FA code (never the 2FA secret). Call it ' +
+        'when the task needs this account, one account at a time. Every read of a secret is recorded for the ' +
+        'user.',
+      inputSchema: {
+        id: accountId,
+        include_secrets: z
+          .boolean()
+          .optional()
+          .describe('Also return the password and the current 2FA code, if the access mode allows. Default false.'),
+      },
       annotations: read,
     },
     (args) => reply(() => handlers.getAccount(args)),
@@ -119,28 +128,13 @@ export function createServer(handlers: Handlers, options: ServerOptions): McpSer
     {
       title: 'Current 2FA code',
       description:
-        'The current 2FA (TOTP) code of an account and how many seconds it stays valid. Needs the same ' +
-        'permission as passwords. Call it right before the code is needed; if only a few seconds are left, ' +
+        'The current 2FA (TOTP) code of an account and how many seconds it stays valid. Subject to the access mode, ' +
+        'like reading a password. Call it right before the code is needed; if only a few seconds are left, ' +
         'wait and call again.',
       inputSchema: { id: accountId },
       annotations: read,
     },
     (args) => reply(() => handlers.getTotpCodes(args)),
-  )
-
-  server.registerTool(
-    'request_secret_access',
-    {
-      title: 'Ask the user for access to passwords',
-      description:
-        'Asks the user whether this assistant may read passwords and 2FA codes. It opens a page in their ' +
-        'browser; they answer there, not in the chat. Call it only when a task really needs a password or a ' +
-        'code and get_account returned them hidden, and tell the user first that a page will open. The answer ' +
-        'is remembered, so this is needed once. You do not need it to save passwords the user gives you, or ' +
-        'for anything else in the vault.',
-      annotations: { readOnlyHint: true, openWorldHint: false },
-    },
-    () => reply(() => handlers.requestSecretAccess(server.server.getClientVersion()?.name)),
   )
 
   server.registerTool(
@@ -330,6 +324,53 @@ export function createServer(handlers: Handlers, options: ServerOptions): McpSer
   )
 
   return server
+}
+
+/**
+ * Asks the user inside the assistant's own window, through MCP elicitation: the client shows a dialog with the
+ * operation and the choices, and the tool call waits for the answer. The assistant does not see or fill in this
+ * dialog. Clients that have not implemented elicitation get 'unsupported', and the browser page takes over.
+ */
+export function clientPrompt(server: McpServer): Prompt {
+  return async ({ summary, vault, locale }) => {
+    if (!server.server.getClientCapabilities()?.elicitation) return 'unsupported'
+    const zh = /^zh/i.test(locale)
+    const message = zh
+      ? `AI 助手请求对 AicialNote 保管库（${vault}）执行敏感操作：\n\n${summary}\n\n是否允许？`
+      : `Your assistant wants to do this in your AicialNote vault (${vault}):\n\n${summary}\n\nAllow it?`
+    // Yes, no, and the way out of being asked: switching the vault to full access.
+    const options: Array<{ const: 'allow' | 'refuse' | 'full'; title: string }> = zh
+      ? [
+          { const: 'allow', title: '允许' },
+          { const: 'refuse', title: '不允许' },
+          { const: 'full', title: '允许，并改为“完全访问”：以后不再询问（可用 aicialnote-mcp access 改回）' },
+        ]
+      : [
+          { const: 'allow', title: 'Allow' },
+          { const: 'refuse', title: 'Don’t allow' },
+          {
+            const: 'full',
+            title: 'Allow, and switch to full access: don’t ask again (change back with: aicialnote-mcp access)',
+          },
+        ]
+    let result: Awaited<ReturnType<typeof server.server.elicitInput>>
+    try {
+      result = await server.server.elicitInput({
+        message,
+        requestedSchema: {
+          type: 'object',
+          properties: { decision: { type: 'string', title: zh ? '你的决定' : 'Your decision', oneOf: options } },
+          required: ['decision'],
+        },
+      })
+    } catch {
+      // The client announced the capability but could not carry the question through.
+      return 'unsupported'
+    }
+    // Closing the dialog is a "no" for this operation.
+    if (result.action !== 'accept') return 'refuse'
+    return options.find((o) => o.const === result.content?.decision)?.const ?? 'refuse'
+  }
 }
 
 function explain(err: unknown, options: ServerOptions): string {

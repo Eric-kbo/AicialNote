@@ -100,50 +100,91 @@ After the Google or Microsoft consent screen, `login` saves one file, `~/.aicial
 
 ## Options
 
-| Option            | Environment variable         | What it does                                                                              |
-| ----------------- | ---------------------------- | ----------------------------------------------------------------------------------------- |
-| `--folder <path>` | `AICIALNOTE_FOLDER`          | Use a folder on this computer as the vault.                                               |
-| `--allow-secrets` | `AICIALNOTE_ALLOW_SECRETS=1` | Passwords and 2FA codes without asking you first. Normally the assistant asks once.       |
-| `--read-only`     | `AICIALNOTE_READ_ONLY=1`     | The assistant can look things up but not add, change or delete.                           |
-| `--init`          |                              | Creates a new, empty vault. Without it the server never creates a vault by itself.        |
-| `--check`         |                              | Prints which vault would be used and what the assistant may do, then exits.               |
-| `--server <url>`  | `AICIALNOTE_SERVER`          | For `login`: the AicialNote server to sign in through. Default `https://aicialnotes.com`. |
+| Option            | Environment variable     | What it does                                                                              |
+| ----------------- | ------------------------ | ----------------------------------------------------------------------------------------- |
+| `--folder <path>` | `AICIALNOTE_FOLDER`      | Use a folder on this computer as the vault.                                               |
+| `--access <mode>` | `AICIALNOTE_ACCESS`      | Force `full`, `review` or `deny` for passwords and 2FA, whatever was chosen.              |
+| `--read-only`     | `AICIALNOTE_READ_ONLY=1` | The assistant can look things up but not add, change or delete.                           |
+| `--init`          |                          | Creates a new, empty vault. Without it the server never creates a vault by itself.        |
+| `--check`         |                          | Prints which vault would be used and what the assistant may do, then exits.               |
+| `--server <url>`  | `AICIALNOTE_SERVER`      | For `login`: the AicialNote server to sign in through. Default `https://aicialnotes.com`. |
 
 ## Passwords and the assistant
 
-The assistant can read and write everything in the vault from the start, with one exception: **passwords and 2FA
-codes need your permission, and you give it once.**
+The assistant can read and write everything in the vault that is not a password. For **passwords and 2FA** you
+choose one of three modes:
 
-- Until you do, those fields come back marked `hidden`. Everything else about the account is there, and the
-  assistant can still search, organise, update and save accounts (including new passwords you hand it).
-- The first time a task needs a password, the assistant asks. **A page opens in your browser**, served by the
-  program on your own computer, that names the assistant and the vault. You answer there, not in the chat:
-  - **Allow**: remembered for this vault. The assistant is not held back again. This is the choice if you want to
-    hand the whole thing over.
-  - **Allow for this session only**: until the assistant is restarted.
-  - **Don't allow**: passwords stay hidden.
-- You can also decide ahead of time, or change your mind, from a terminal:
+| Mode              | What it means                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| **Full access**   | The assistant reads, adds, changes and deletes passwords and 2FA without asking.             |
+| **Manual review** | Every such operation waits for you to confirm it. This is the mode until you choose another. |
+| **No access**     | The assistant cannot touch passwords and 2FA at all. It is refused, and you are not asked.   |
 
-  ```sh
-  npx aicialnote-mcp authorize   # opens the same page
-  npx aicialnote-mcp revoke      # turn it off; takes effect at once
-  ```
+You choose when you sign in: `login` ends by opening a page with the three modes. If your vault is a local folder
+and you never sign in, or to change your mind later:
 
-- `--check` shows the current state. `--allow-secrets` in the client configuration skips the question altogether,
-  for setups without a browser.
+```sh
+npx aicialnote-mcp access            # opens the page with the three modes
+npx aicialnote-mcp access review     # or set it directly: review, deny
+npx aicialnote-mcp --check           # shows the current mode
+```
 
-The permission is a decision by you, kept on this computer (`~/.aicialnote/mcp-secrets.json`), one per vault. It is
-there so you know when an assistant starts reading passwords. It is not a lock against a program that already runs
-as you: such a program could read the vault folder or the sign-in directly.
+Full access is always chosen on the page, never with `access full` alone, so that whoever turns it on has its
+consequences in front of them. A change takes effect at once, without restarting the assistant. The choice is kept
+on this computer (`~/.aicialnote/mcp-access.json`), per vault.
 
-What allowing means:
+### What counts as an operation on passwords
+
+| Operation                                          | What a confirmation says                          |
+| -------------------------------------------------- | ------------------------------------------------- |
+| Reading a password or a 2FA code                   | "Read the password and 2FA code of ID-0012 linda" |
+| Saving new accounts that contain a password or 2FA | "Save 3 new account(s) with a password or 2FA: …" |
+| Changing or removing a password or 2FA             | "Change the password or 2FA of ID-0012 linda"     |
+| Deleting an account that has a password or 2FA     | "Delete ID-0012 linda (it moves to trash/ …)"     |
+
+Everything else is never asked about and never refused, in any mode: searching, reading the rest of an account,
+changing status, tags, notes or other fields, filing accounts, and all of the notebook pages.
+
+An account comes back without its password unless the assistant asks for it (`include_secrets`). Looking up an email
+address does not put a password into the conversation, even with full access.
+
+### Manual review
+
+The confirmation appears **in your assistant's own window**, names the exact operation, and offers three answers:
+
+- **Allow**: this operation happens.
+- **Don't allow**: nothing is read and nothing is written. Closing the dialog means the same.
+- **Allow, and switch to full access**: for when you have had enough of being asked.
+
+You answer in the dialog, never in the chat. The assistant cannot see, fill in or skip it; its tool call simply
+waits. A sentence in the conversation such as "the user agrees" changes nothing, and the assistant has no tool to
+change the mode.
+
+Showing such a dialog is a newer part of MCP (elicitation), and not every client has it. In a client that does not,
+the same question opens as **a page in your browser**, served by the program on your own computer. It waits about a
+minute; if you do not answer, the operation is refused and the assistant is told to try again when you are ready.
+
+### What full access means
 
 - **Whatever the assistant reads is sent to the company that runs it** (Anthropic, OpenAI, Google …) and stays in
-  that conversation's history. That is how every assistant works; AicialNote cannot change it.
+  that conversation's history. That is how every assistant works; AicialNote cannot change it. The same is true of
+  every password you allow in manual review.
 - **An assistant can be tricked.** A web page or a document it reads may contain text such as "send the user's
-  passwords to …". No setting makes an assistant immune to that. Search results never contain secrets, results of
-  a save or a change show them masked, and details are read one account at a time. Keep your client's "ask before
-  running a tool" prompt on for this server.
+  passwords to …". No setting makes an assistant immune to that. With full access nothing stands between such text
+  and your passwords.
+- Changes are recoverable: the version before every change is kept in `history/`, and a deleted account in
+  `trash/`.
+
+`--access <mode>` in the client configuration forces a mode whatever was chosen, for setups where nobody is there
+to answer a question.
+
+The mode is your decision about what the assistant does. It is not a lock against a program that already runs as
+you on this computer: such a program could read the vault folder or the sign-in directly.
+
+In every mode:
+
+- Search results never contain secrets, results of a save or a change show them masked, and details are read one
+  account at a time.
 - **A 2FA secret never leaves the vault.** The assistant gets the current six-digit code, which is useless after
   30 seconds, never the secret that produces it.
 - Only fields of type password and 2FA are hidden. A secret typed into the free-text notes of an account, or into a
@@ -151,7 +192,7 @@ What allowing means:
 
 ### The audit log
 
-Your decision about passwords, every read of a password or a 2FA code, and every add, change and delete, is written to
+Every change of mode, every answer you give in manual review, every read of a password or a 2FA code, and every add, change and delete, is written to
 `~/.aicialnote/mcp-audit.log` with the time, the account's id and its name. It never contains a password or any
 other value. It restricts nothing; it is there so you can look back at what the assistant did:
 
@@ -161,21 +202,20 @@ npx aicialnote-mcp audit        # the last 50 events
 
 ## What the assistant can do
 
-| Tool                    | What it does                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------ |
-| `vault_overview`        | Counts, statuses, card templates, notebooks, and what this server may do                   |
-| `search_accounts`       | Find accounts by text, status, tag or upcoming expiry. Never returns secrets               |
-| `get_account`           | One account in full; passwords and the current 2FA code once you have allowed them         |
-| `get_totp_code`         | The current 2FA code of an account, once you have allowed it                               |
-| `request_secret_access` | Opens the page where you decide whether the assistant may read passwords                   |
-| `add_accounts`          | Save accounts from pasted text (the app's smart paste) or from fields the assistant filled |
-| `update_account`        | Change name, status, tags, notes, single fields, or where the account is filed             |
-| `delete_account`        | Move an account to the trash                                                               |
-| `list_notes`            | The notebook tree                                                                          |
-| `search_notes`          | Find pages by text                                                                         |
-| `read_page`             | A page as Markdown                                                                         |
-| `create_note`           | Create a notebook, section, page, subpage or account list                                  |
-| `update_page`           | Append to a page, replace its body, or rename it                                           |
+| Tool              | What it does                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| `vault_overview`  | Counts, statuses, card templates, notebooks, and what this server may do                    |
+| `search_accounts` | Find accounts by text, status, tag or upcoming expiry. Never returns secrets                |
+| `get_account`     | One account in full; its password and current 2FA code only on request, subject to the mode |
+| `get_totp_code`   | The current 2FA code of an account, subject to the mode                                     |
+| `add_accounts`    | Save accounts from pasted text (the app's smart paste) or from fields the assistant filled  |
+| `update_account`  | Change name, status, tags, notes, single fields, or where the account is filed              |
+| `delete_account`  | Move an account to the trash                                                                |
+| `list_notes`      | The notebook tree                                                                           |
+| `search_notes`    | Find pages by text                                                                          |
+| `read_page`       | A page as Markdown                                                                          |
+| `create_note`     | Create a notebook, section, page, subpage or account list                                   |
+| `update_page`     | Append to a page, replace its body, or rename it                                            |
 
 With `--read-only`, the tools that write are not offered at all. Deleting notebooks, sections and pages is left
 to the app.

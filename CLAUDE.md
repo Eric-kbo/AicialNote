@@ -58,7 +58,7 @@ packages/mcp/src       cli.ts (flags, where the vault is)   server.ts (tool sche
                        node-folder.ts (node:fs adapter, atomic writes)   markdown.ts (Markdown → page body)
                        login.ts (browser sign-in, loopback listener)   cloud.ts (session file, token refresh)
                        protect.ts (DPAPI for the session file)   audit.ts (local audit log)
-                       grant.ts (the user's permission for passwords: consent page, stored grant)
+                       grant.ts (access modes for passwords: full / review / deny, the gate, the browser pages)
 web/src                session.tsx (which storage)   data/db.ts (Dexie)   data/sync.ts (SyncEngine)
                        data/vault.tsx (hooks + mutations)   data/auth.ts   data/demo.ts
                        pages/ (Connect, List, Detail, Notes)   components/ (FieldRow, CardView, PasteDialog,
@@ -90,14 +90,18 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
    `web/public/theme.js`. If the browser must reach a new external host, add it to `connect-src` in
    `server/internal/httpx/middleware.go`.
 7. **Secrets stay out of the search index.** `searchText()` skips `password` and `totp` fields.
-8. **The MCP server gives the assistant everything except passwords and 2FA, which need the user's permission.**
-   The user gives it once, on a page in their own browser (`grant.ts`), never in the chat. Without it those fields
-   are `hidden` and nothing else is held back. The server never returns secrets from search, never echoes
+8. **In the MCP server, passwords and 2FA follow the access mode the user chose: full access, manual review or
+   no access. Nothing else is restricted.** Reading one, saving accounts that contain one, changing or removing
+   one, and deleting an account that has one all go through `permit()` in `handlers.ts` before anything is read or
+   written. In manual review the question is shown by the client (MCP elicitation, `clientPrompt` in `server.ts`)
+   or, failing that, on a page in the browser (`grant.ts`); the answer never comes through the chat, and no tool
+   lets the assistant read or change the mode. A new tool that touches secret fields must call `permit()` too.
+   The server never returns secrets from search, never echoes
    them after a write, and never returns a 2FA secret, only the current code. It stays a local process: no hosted
    endpoint, and the Go server only signs it in and renews its tokens, exactly as for the browser (decisions D18).
    A device sign-in may only ever redirect to `http://127.0.0.1:<port>`, and only after a click on the
-   confirmation page. Don't add rules about which accounts or how many the assistant may touch, or further
-   prompts: the owner rejected that kind of limit, and the one permission for passwords is the whole of it (D18).
+   confirmation page. Don't add rules about which accounts or how many the assistant may touch, and don't ask
+   about operations that leave passwords and 2FA alone: the owner rejected both (D18).
 
 ## Gotchas learned the hard way
 
@@ -216,6 +220,10 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
   YAML.
 - Bash heredocs containing quotes, and Python string replacements containing `\s` / `\/`, corrupted regex source
   several times. Edit code with the editor tools rather than shell text substitution.
+- The same goes for Markdown and anything else with backticks. Inside a double-quoted shell argument (`node -e "…"`)
+  the shell **runs** whatever sits between backticks before the script starts. A doc edit done that way executed
+  `npx aicialnote-mcp access` and a dozen other fragments. Never put text containing backticks or `${…}` in a
+  shell command; use the editor tools, even for a one-line change.
 - `server/internal/webui/dist/` is overwritten by `pnpm build`. Only `.gitkeep` is tracked.
 - For test selectors, prefer data attributes (for example `data-field-row`) over Tailwind classes such as
   `group/row`. The `/` in those class names breaks CSS selectors.

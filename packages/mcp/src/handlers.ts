@@ -4,6 +4,7 @@ import {
   childrenOf,
   createCard,
   createField,
+  createItem,
   docToMarkdown,
   docToText,
   entryToCard,
@@ -26,7 +27,7 @@ import {
   totp,
   type VaultMeta,
 } from '@aicialnote/core'
-import type { SecretGate } from './grant'
+import type { Mode, SecretGate } from './grant'
 import { markdownToBlocks, markdownToDoc, type PMNode } from './markdown'
 import { findItem, InputError, type Snapshot, type Vault } from './vault'
 
@@ -42,8 +43,9 @@ export interface AuditEntry {
   action:
     | 'read_secrets'
     | 'read_2fa_code'
-    | 'secrets_allowed'
-    | 'secrets_denied'
+    | 'confirmed'
+    | 'refused'
+    | 'access_mode'
     | 'add'
     | 'update'
     | 'delete'
@@ -87,28 +89,53 @@ export function createHandlers(
   audit: (entry: AuditEntry) => void = () => {},
   gate?: SecretGate,
 ) {
-  // --- who may see secrets -------------------------------------------------------
+  // --- sensitive operations wait for the user ------------------------------------
 
-  /** Allowed by the configuration, or by the user on the consent page (see grant.ts). */
-  const secretsAllowed = async () => access.secrets || ((await gate?.allowed()) ?? false)
+  /** The mode the user chose for passwords and 2FA: full access, manual review, or no access (see grant.ts). */
+  const mode = async (): Promise<Mode> => (access.secrets ? 'full' : ((await gate?.mode()) ?? 'deny'))
 
-  const HIDDEN = gate
-    ? 'Hidden: the user has not allowed this assistant to read passwords and 2FA codes. If the task needs them, ' +
-      'call request_secret_access; it opens a page in the user’s browser where they decide.'
-    : 'Hidden: the owner has not enabled passwords and 2FA for this server.'
+  /** The assistant's own name, for the confirmation page. Set by the server once a client has connected. */
+  let client: string | undefined
 
-  /** Whether this account's secrets go to the assistant. A read that happens is recorded. */
-  const reveal = async (
-    item: Item,
-    action: AuditEntry['action'],
-  ): Promise<{ ok: true } | { ok: false; why: string }> => {
-    if (!(await secretsAllowed())) return { ok: false, why: HIDDEN }
-    audit({ action, account: item.displayId, name: item.name })
-    return { ok: true }
+  /**
+   * Stands in front of every operation on passwords and 2FA. Returns nothing when the operation may go ahead, and
+   * otherwise the sentence the assistant gets instead of a result. Nothing is read or written before this
+   * returns, so a "no" leaves no trace in the vault.
+   */
+  const permit = async (summary: string, locale: string): Promise<string | undefined> => {
+    if (access.secrets) return undefined
+    const NO_ACCESS =
+      'Not allowed: the user has set this vault to "no access" for passwords and 2FA. Nothing was read or ' +
+      'changed. Go on without it. Only the user can change that, with `aicialnote-mcp access` in a terminal.'
+    if (!gate) return NO_ACCESS
+    const result = await gate.permit(summary, locale, client)
+    if (result.ok) return undefined
+    switch (result.why) {
+      case 'mode-deny':
+        return NO_ACCESS
+      case 'refused':
+        return 'The user did not allow this. Nothing was read or changed. Go on without it, and do not try again unless they ask.'
+      case 'unanswered':
+        return (
+          'The user has to confirm this, and did not answer in time: a page was opened in their browser. Nothing ' +
+          'was read or changed. Tell them, and repeat the operation when they are ready.'
+        )
+    }
   }
+
+  const zh = (locale: string) => /^zh/i.test(locale)
+  const named = (item: Item) => `${item.displayId}${item.name ? ` ${item.name}` : ''}`
 
   const hasSecrets = (item: Item) =>
     item.cards.some((card) => card.fields.some((f) => SECRET_TYPES.has(f.type) && f.value))
+
+  /** The secret fields of an item as one string, to tell whether a change touches them. */
+  const secretsOf = (item: Item) =>
+    JSON.stringify(
+      item.cards.flatMap((card) =>
+        card.fields.filter((f) => SECRET_TYPES.has(f.type)).map((f) => [card.id, f.id, f.label, f.type, f.value]),
+      ),
+    )
 
   // --- views -------------------------------------------------------------------
 
@@ -329,6 +356,11 @@ export function createHandlers(
   // --- handlers ----------------------------------------------------------------
 
   return {
+    /** Tells the handlers which assistant is connected, so a confirmation can name it. */
+    setClient(name: string | undefined) {
+      client = name
+    },
+
     async overview() {
       const snap = await vault.snapshot()
       const locale = snap.meta.locale
@@ -337,11 +369,12 @@ export function createHandlers(
         pages: snap.notes.filter((n) => n.kind === 'page').length,
         language: locale,
         access: {
-          passwordsAnd2faCodes: (await secretsAllowed())
-            ? 'allowed by the user: returned by get_account'
-            : gate
-              ? 'hidden until the user allows it (request_secret_access asks them)'
-              : 'hidden (the owner has not enabled them)',
+          passwordsAnd2fa: {
+            full: 'full access: read, add, change and delete without asking',
+            review: 'manual review: the user confirms every read, add, change and delete',
+            deny: 'no access: every such operation is refused, and the user is not asked',
+          }[await mode()],
+          everythingElse: 'open: no confirmation needed',
           writing: access.writes ? 'enabled' : 'disabled (read only)',
           auditLog: 'every read of a secret and every change is recorded on the owner’s computer',
         },
@@ -388,43 +421,26 @@ export function createHandlers(
       }
     },
 
-    async getAccount(args: { id: string }) {
+    async getAccount(args: { id: string; include_secrets?: boolean }) {
       const snap = await vault.snapshot()
       const item = findItem(snap.items, args.id)
-      // An account without secrets costs nothing and is not worth a log line.
       if (!hasSecrets(item)) return detail(item, snap, false)
-      const decision = await reveal(item, 'read_secrets')
-      const view = await detail(item, snap, decision.ok)
-      return decision.ok ? view : { ...view, secrets: decision.why }
-    },
-
-    /** Asks the user, on a page in their browser, whether this assistant may read passwords and 2FA codes. */
-    async requestSecretAccess(client?: string) {
-      if (await secretsAllowed()) return { allowed: true, note: 'Already allowed. Call get_account again.' }
-      if (!gate) {
-        return { allowed: false, note: 'This server was started without a way to ask. Tell the user.' }
+      // Secrets are given out on request only: looking up an email must not put a password in the conversation.
+      if (!args.include_secrets) {
+        return {
+          ...(await detail(item, snap, false)),
+          secrets:
+            'Not included. Call again with include_secrets: true when the task needs the password or the 2FA ' +
+            'code; the user confirms it.',
+        }
       }
-      const result = await gate.request(client)
-      switch (result) {
-        case 'already':
-        case 'always':
-          return { allowed: true, note: 'The user allowed it. Call get_account again.' }
-        case 'session':
-          return { allowed: true, note: 'The user allowed it for this session. Call get_account again.' }
-        case 'deny':
-          return {
-            allowed: false,
-            note: 'The user chose not to allow it. Go on without passwords, and do not ask again unless they bring it up.',
-          }
-        case 'pending':
-          return {
-            allowed: false,
-            note:
-              'A page is open in the user’s browser and has not been answered yet. Tell the user to look at it ' +
-              '(or to run `aicialnote-mcp authorize` in a terminal), then call get_account again. Do not call ' +
-              'this tool in a loop.',
-          }
-      }
+      const summary = zh(snap.meta.locale)
+        ? `读取 ${named(item)} 的密码和 2FA 验证码`
+        : `Read the password and 2FA code of ${named(item)}`
+      const refused = await permit(summary, snap.meta.locale)
+      if (refused) return { ...(await detail(item, snap, false)), secrets: refused }
+      audit({ action: 'read_secrets', account: item.displayId, name: item.name })
+      return detail(item, snap, true)
     },
 
     async getTotpCodes(args: { id: string }) {
@@ -433,8 +449,10 @@ export function createHandlers(
       if (!item.cards.some((card) => card.fields.some((f) => f.type === 'totp' && f.value))) {
         throw new InputError(`${item.displayId} has no 2FA secret stored.`)
       }
-      const decision = await reveal(item, 'read_2fa_code')
-      if (!decision.ok) throw new InputError(decision.why)
+      const summary = zh(snap.meta.locale) ? `读取 ${named(item)} 的 2FA 验证码` : `Read the 2FA code of ${named(item)}`
+      const refused = await permit(summary, snap.meta.locale)
+      if (refused) throw new InputError(refused)
+      audit({ action: 'read_2fa_code', account: item.displayId, name: item.name })
       const codes = []
       for (const card of item.cards) {
         for (const field of card.fields) {
@@ -466,6 +484,24 @@ export function createHandlers(
         : args.accounts!.map((a) => buildFromInput(a, before.meta))
       const status = args.status ? resolveStatus(before.meta, args.status) : undefined
       const tags = args.tags ? cleanTags(args.tags) : undefined
+
+      // Built once on scratch items to see what would be saved. Nothing is written before the user has agreed.
+      const preview = builders.map((build) => {
+        const item = createItem({ seq: 0 })
+        build(item)
+        return item
+      })
+      const withSecrets = preview.filter(hasSecrets)
+      if (withSecrets.length) {
+        const names = withSecrets.map((i) => i.name || '…')
+        const list = `${names.slice(0, 5).join(', ')}${names.length > 5 ? ' …' : ''}`
+        const summary = zh(before.meta.locale)
+          ? `保存 ${withSecrets.length} 个带密码或 2FA 的新账号：${list}`
+          : `Save ${withSecrets.length} new account(s) with a password or 2FA: ${list}`
+        const refused = await permit(summary, before.meta.locale)
+        if (refused) throw new InputError(refused)
+      }
+
       const { value: created, warnings } = await vault.createItems(
         builders.map((build) => (item: Item) => {
           if (status) item.status = status
@@ -502,7 +538,7 @@ export function createHandlers(
     }) {
       const before = await vault.snapshot()
       const target = findItem(before.items, args.id)
-      const { value: item, warnings } = await vault.updateItem(target.id, (draft, snap) => {
+      const change = (draft: Item, snap: Snapshot) => {
         if (args.name !== undefined) draft.name = args.name.trim()
         if (args.status !== undefined) draft.status = resolveStatus(snap.meta, args.status)
         if (args.tags !== undefined) draft.tags = cleanTags(args.tags)
@@ -518,7 +554,21 @@ export function createHandlers(
         else if (args.list_id !== undefined && draft.location?.parentId !== args.list_id) {
           draft.location = vault.locationIn(snap, args.list_id, draft.id)
         }
-      })
+      }
+
+      // Tried on a copy first: a change to the status or the notes goes straight through, one that touches a
+      // password or 2FA waits for the user. A request that cannot be carried out fails here, before any question.
+      const preview = structuredClone(target)
+      change(preview, before)
+      if (secretsOf(preview) !== secretsOf(target)) {
+        const summary = zh(before.meta.locale)
+          ? `修改 ${named(target)} 的密码或 2FA（修改前的版本会保留在 history/）`
+          : `Change the password or 2FA of ${named(target)} (the version before it is kept in history/)`
+        const refused = await permit(summary, before.meta.locale)
+        if (refused) throw new InputError(refused)
+      }
+
+      const { value: item, warnings } = await vault.updateItem(target.id, change)
       const changed = Object.keys(args).filter((k) => k !== 'id' && args[k as keyof typeof args] !== undefined)
       audit({ action: 'update', account: item.displayId, name: item.name, detail: changed.join(', ') })
       const snap = vault.cached()
@@ -535,6 +585,13 @@ export function createHandlers(
     async deleteAccount(args: { id: string }) {
       const before = await vault.snapshot()
       const target = findItem(before.items, args.id)
+      if (hasSecrets(target)) {
+        const summary = zh(before.meta.locale)
+          ? `删除 ${named(target)}（会移入 trash/，可以恢复）`
+          : `Delete ${named(target)} (it moves to trash/ and can be restored)`
+        const refused = await permit(summary, before.meta.locale)
+        if (refused) throw new InputError(refused)
+      }
       const { value: item, warnings } = await vault.deleteItem(target.id)
       audit({ action: 'delete', account: item.displayId, name: item.name })
       return withWarnings(

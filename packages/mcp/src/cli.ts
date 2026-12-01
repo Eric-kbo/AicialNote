@@ -13,13 +13,25 @@ import {
   PROVIDER_NAMES,
   readLogin,
   removeLogin,
+  type SavedLogin,
   writeLogin,
 } from './cloud'
-import { ask, createGate, fileGrantStore, grantFilePath } from './grant'
+import {
+  ask,
+  createGate,
+  DEFAULT_MODE,
+  fileModeStore,
+  isMode,
+  MODE_TEXT,
+  MODES,
+  type Mode,
+  modeFilePath,
+  type Prompt,
+} from './grant'
 import { type Access, createHandlers } from './handlers'
 import { login, openBrowser } from './login'
 import { NodeFolderAdapter } from './node-folder'
-import { createServer, SERVER_VERSION } from './server'
+import { clientPrompt, createServer, SERVER_VERSION } from './server'
 import { Vault, VaultMissingError } from './vault'
 
 const DEFAULT_SERVER = 'https://aicialnotes.com'
@@ -31,8 +43,7 @@ Usage
   aicialnote-mcp login [google|microsoft]    sign in to your drive in the browser, once
   aicialnote-mcp logout                      forget that sign-in on this computer
   aicialnote-mcp --check                     show which vault would be used, then exit
-  aicialnote-mcp authorize                   let assistants read passwords and 2FA codes (asks in the browser)
-  aicialnote-mcp revoke                      turn that off again
+  aicialnote-mcp access [full|review|deny]   what the assistant may do with passwords and 2FA (see below)
   aicialnote-mcp audit [count]               show what the assistant read and changed lately
   aicialnote-mcp [options]                   start the server (an MCP client does this for you)
 
@@ -41,11 +52,17 @@ Where the vault is, first match wins
   (signed in)        The drive you signed in to with \`login\`.
   (found)            An AicialNote folder in the usual OneDrive / Google Drive locations on this computer.
 
+Passwords and 2FA
+  Everything else in the vault is open to the assistant. For passwords and 2FA you choose one of three modes,
+  when you sign in or with \`access\`:
+    full      Full access: the assistant reads, adds, changes and deletes them without asking.
+    review    Manual review: you confirm every such operation. This is the mode until you choose.
+    deny      No access: the assistant cannot touch them, and does not ask.
+  \`access\` alone opens the choice in your browser; \`access review\` and \`access deny\` set it directly.
+
 Options
-  --allow-secrets    Let the assistant read passwords and 2FA codes without asking you first. Normally it asks
-                     once, on a page in your browser, and everything else in the vault is open to it anyway.
-                     Whatever it reads is sent to the company that runs it.   env: AICIALNOTE_ALLOW_SECRETS=1
-  --read-only        The assistant can look things up but not add, change or delete.   env: AICIALNOTE_READ_ONLY=1
+  --access <mode>    Use this mode whatever was chosen, for setups where nobody can be asked.   env: AICIALNOTE_ACCESS
+  --read-only       The assistant can look things up but not add, change or delete.   env: AICIALNOTE_READ_ONLY=1
   --init             Create a new, empty vault when there is none yet.
   --server <url>     For login: the AicialNote server to sign in through. Default ${DEFAULT_SERVER}
                      env: AICIALNOTE_SERVER
@@ -53,15 +70,26 @@ Options
 `
 
 interface Args {
-  command: 'serve' | 'login' | 'logout' | 'audit' | 'authorize' | 'revoke'
+  command: 'serve' | 'login' | 'logout' | 'audit' | 'access'
   provider?: CloudProvider
   folder?: string
   server: string
-  allowSecrets: boolean
+  /** From --access: the mode to use whatever the user chose. */
+  forced?: Mode
+  /** For the access command: the mode to set. Absent: ask in the browser. */
+  setMode?: Mode
   auditCount: number
   readOnly: boolean
   init: boolean
   check: boolean
+}
+
+/** A mode given on the command line or in the environment. */
+function modeArg(name: string, value: string | undefined): Mode | undefined {
+  const mode = value?.trim().toLowerCase()
+  if (!mode) return undefined
+  if (!isMode(mode)) throw new Error(`${name} must be one of: ${MODES.join(', ')}`)
+  return mode
 }
 
 function parseArgs(argv: string[], env: NodeJS.ProcessEnv): Args | 'help' | 'version' {
@@ -70,7 +98,7 @@ function parseArgs(argv: string[], env: NodeJS.ProcessEnv): Args | 'help' | 'ver
     command: 'serve',
     folder: env.AICIALNOTE_FOLDER?.trim() || undefined,
     server: env.AICIALNOTE_SERVER?.trim() || DEFAULT_SERVER,
-    allowSecrets: on(env.AICIALNOTE_ALLOW_SECRETS),
+    forced: modeArg('AICIALNOTE_ACCESS', env.AICIALNOTE_ACCESS),
     auditCount: 50,
     readOnly: on(env.AICIALNOTE_READ_ONLY),
     init: false,
@@ -85,13 +113,15 @@ function parseArgs(argv: string[], env: NodeJS.ProcessEnv): Args | 'help' | 'ver
     const arg = argv[i]!
     if (arg === '--help' || arg === '-h') return 'help'
     if (arg === '--version' || arg === '-v') return 'version'
-    const commands = ['login', 'logout', 'audit', 'authorize', 'revoke'] as const
+    const commands = ['login', 'logout', 'audit', 'access'] as const
     const command = commands.find((c) => c === arg)
     if (i === 0 && command) args.command = command
     else if (args.command === 'login' && (arg === 'google' || arg === 'microsoft')) args.provider = arg
     else if (args.command === 'login' && arg === 'onedrive') args.provider = 'microsoft'
     else if (args.command === 'audit' && /^\d{1,5}$/.test(arg)) args.auditCount = Number(arg)
-    else if (arg === '--allow-secrets') args.allowSecrets = true
+    else if (args.command === 'access' && isMode(arg)) args.setMode = arg
+    else if (arg === '--access') args.forced = modeArg(arg, optionValue(arg, ++i))
+    else if (arg.startsWith('--access=')) args.forced = modeArg('--access', arg.slice('--access='.length))
     else if (arg === '--read-only') args.readOnly = true
     else if (arg === '--init') args.init = true
     else if (arg === '--check') args.check = true
@@ -151,6 +181,10 @@ function findVaultFolders(env: NodeJS.ProcessEnv = process.env, home = homedir()
   return [...found]
 }
 
+/** How a vault in the cloud is named to the user. Remembered answers are kept under this name. */
+const cloudLabel = (saved: SavedLogin) =>
+  `${PROVIDER_NAMES[saved.provider]}${saved.account.email ? ` (${saved.account.email})` : ''}`
+
 /** Where the vault is and how to describe it. */
 interface Source {
   storage: StorageAdapter
@@ -179,7 +213,7 @@ async function findSource(args: Args, loginFile: string, log: (line: string) => 
     const drive = PROVIDER_NAMES[saved.provider]
     return {
       storage: cloudStorage(loginFile, saved),
-      label: `${drive}${saved.account.email ? ` (${saved.account.email})` : ''}`,
+      label: cloudLabel(saved),
       missingHelp:
         `Signed in to ${drive}, but there is no AicialNote vault in it yet. Tell the user to open AicialNote in ` +
         'the browser and sign in with the same account once, or to start this server once with `--init` to ' +
@@ -206,6 +240,37 @@ async function main() {
   // stdout carries the protocol, so everything meant for a person goes to stderr.
   const log = (line: string) => process.stderr.write(`[aicialnote-mcp] ${line}\n`)
   const loginFile = loginFilePath(process.env, homedir())
+  const modes = fileModeStore(modeFilePath(process.env, homedir()))
+  const audit = createAuditLog(auditFilePath(process.env, homedir()), log)
+  const describe = (mode: Mode) => `${MODE_TEXT[mode].en[0]}. ${MODE_TEXT[mode].en[1]}`
+
+  const setMode = async (vaultLabel: string, mode: Mode, how: string) => {
+    await modes.set(vaultLabel, mode)
+    audit({ action: 'access_mode', detail: `${mode}, ${how}` })
+    log(`Passwords and 2FA: ${describe(mode)}`)
+    log('Change it at any time with: aicialnote-mcp access')
+    await audit.flush()
+  }
+
+  /**
+   * The one question of setting up: full access, manual review, or no access. Asked on a page in the browser,
+   * where each mode is explained. Full access is only ever chosen there, never by a command-line argument, so
+   * the person who accepts its risks is the one looking at them.
+   */
+  const chooseMode = async (vaultLabel: string) => {
+    const current = await modes.get(vaultLabel)
+    const pending = await ask({
+      request: { type: 'mode', vault: vaultLabel, current },
+      open: openBrowser,
+      keepAlive: true,
+    })
+    log('One choice to make, on the page that just opened: what may your assistant do with passwords and 2FA?')
+    log(`If the page did not open, visit: ${pending.url}`)
+    const answer = await pending.answer
+    if (isMode(answer)) return setMode(vaultLabel, answer, 'chosen in the browser')
+    log(`Nobody answered the page, so it stays as it was: ${describe(current ?? DEFAULT_MODE)}`)
+    log('To choose later: aicialnote-mcp access')
+  }
 
   if (args.command === 'login') {
     const saved = await login({ server: checkServerUrl(args.server), provider: args.provider, log })
@@ -218,6 +283,7 @@ async function main() {
         : `The sign-in is kept in ${loginFile}, readable only by you. Treat that file like a password.`,
     )
     log('It ends by itself after 90 days without use.')
+    await chooseMode(cloudLabel(saved))
     return
   }
   if (args.command === 'audit') {
@@ -234,45 +300,22 @@ async function main() {
     return
   }
 
-  const grants = fileGrantStore(grantFilePath(process.env, homedir()))
-  if (args.command === 'revoke') {
-    const count = await grants.clear()
-    log(
-      count
-        ? 'Done. Assistants can no longer read passwords and 2FA codes; they will have to ask again.'
-        : 'Nothing to turn off: no assistant was allowed to read passwords.',
-    )
-    if (args.allowSecrets) log('Note: --allow-secrets / AICIALNOTE_ALLOW_SECRETS is set here and still allows it.')
-    return
-  }
-
   const source = await findSource(args, loginFile, log)
   const vault = new Vault(source.storage)
-  const access: Access = { secrets: args.allowSecrets, writes: !args.readOnly }
-  const audit = createAuditLog(auditFilePath(process.env, homedir()), log)
+  // Passwords and 2FA are governed by the mode, through the gate below; the flag in Access stays off.
+  const access: Access = { secrets: false, writes: !args.readOnly }
 
-  if (args.command === 'authorize') {
-    if (await grants.has(source.label)) return void log(`Already allowed for ${source.label}.`)
-    const pending = await ask({ vault: source.label, session: false, open: openBrowser, keepAlive: true })
-    log('A page opened in your browser. Decide there. If it did not open, visit:')
-    log(pending.url)
-    const decision = await pending.decision
-    if (decision === 'always') {
-      await grants.add(source.label)
-      audit({ action: 'secrets_allowed', detail: 'from the terminal' })
-      log(`Allowed: assistants can read passwords and 2FA codes of ${source.label}. Turn it off with: revoke`)
-    } else {
-      log(decision === 'deny' ? 'Not allowed. Passwords stay hidden.' : 'Nobody answered. Nothing was changed.')
-    }
-    await audit.flush()
-    return
+  if (args.command === 'access') {
+    // Tightening needs no ceremony. Full access is chosen on the page, where its risks are written out.
+    if (args.setMode && args.setMode !== 'full') return setMode(source.label, args.setMode, 'set in the terminal')
+    return chooseMode(source.label)
   }
 
-  const secretsLine = access.secrets
-    ? 'readable by the assistant (--allow-secrets)'
-    : (await grants.has(source.label))
-      ? 'readable by the assistant (you allowed it; `revoke` turns it off)'
-      : 'hidden until you allow it (the assistant will ask, or run `authorize`)'
+  const chosen = await modes.get(source.label)
+  const mode = args.forced ?? chosen ?? DEFAULT_MODE
+  const secretsLine =
+    `${MODE_TEXT[mode].en[0]}` +
+    (args.forced ? ' (set by --access)' : chosen ? '' : ' (the default; choose with: aicialnote-mcp access)')
 
   if (args.init) {
     const locale = resolveLocale(Intl.DateTimeFormat().resolvedOptions().locale)
@@ -301,15 +344,22 @@ async function main() {
 
   log(`Vault: ${source.label}`)
   log(`Passwords and 2FA codes: ${secretsLine}. Writing ${access.writes ? 'enabled' : 'disabled'}.`)
+  // The question is asked through the server's connection to the client, which exists only after the handlers do.
+  let prompt: Prompt | undefined
   const gate = createGate({
     vault: source.label,
-    store: grants,
+    store: modes,
+    forced: args.forced,
     open: openBrowser,
-    onDecision: (decision) =>
-      audit({ action: decision === 'deny' ? 'secrets_denied' : 'secrets_allowed', detail: decision }),
+    prompt: async (question) => (prompt ? prompt(question) : 'unsupported'),
+    onDecision: (decision, where, summary) => {
+      if (decision === 'full') audit({ action: 'access_mode', detail: `full, chosen in the ${where}` })
+      audit({ action: decision === 'refuse' ? 'refused' : 'confirmed', detail: `${summary} (in the ${where})` })
+    },
   })
   const handlers = createHandlers(vault, access, audit, gate)
   const server = createServer(handlers, { access, missingVaultHelp: source.missingHelp })
+  prompt = clientPrompt(server)
   await server.connect(new StdioServerTransport())
 }
 
