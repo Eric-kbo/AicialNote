@@ -6,6 +6,18 @@ export type TokenProvider = (force?: boolean) => Promise<string>
 const MAX_ATTEMPTS = 4
 
 /**
+ * How long one request may take, body included. The vault's files are small, so a request that runs longer has
+ * stalled. Without a bound, a connection that hangs halfway keeps a sync run (or an assistant's tool call) waiting
+ * forever; with one, it fails and is retried like any other network error.
+ */
+export const REQUEST_TIMEOUT_MS = 60_000
+
+/** The caller's own signal if it brought one, otherwise one that fires after `REQUEST_TIMEOUT_MS`. */
+export function requestSignal(init: RequestInit = {}): AbortSignal {
+  return init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+}
+
+/**
  * fetch() with bearer auth, one silent token refresh on 401, and backoff on
  * throttling / transient server errors.
  */
@@ -17,7 +29,7 @@ export async function authedFetch(getToken: TokenProvider, url: string, init: Re
     headers.set('Authorization', `Bearer ${token}`)
     let res: Response
     try {
-      res = await fetch(url, { ...init, headers })
+      res = await fetch(url, { ...init, headers, signal: requestSignal(init) })
     } catch (err) {
       if (attempt >= MAX_ATTEMPTS) throw new StorageError('Network error', 0, { cause: err })
       await sleep(backoff(attempt))

@@ -287,6 +287,23 @@ describe('changing accounts', () => {
     expect(overview.unreadableFiles).toEqual(['items/BROKEN.json'])
     expect(await fileOf(storage, 'items/BROKEN.json')).toBe('{ not json')
   })
+
+  it('does not believe a drive that suddenly lists no accounts at all', async () => {
+    class Glitchy extends MemoryAdapter {
+      blank = false
+      override async list(dir: string): Promise<FileMeta[]> {
+        return this.blank && dir === 'items' ? [] : super.list(dir)
+      }
+    }
+    const storage = new Glitchy()
+    const { vault, tools } = await setup(FULL, storage)
+    await tools.addAccounts({ text: 'a@gmail.com----p1\nb@gmail.com----p2\nc@gmail.com----p3\nd@gmail.com----p4' })
+
+    storage.blank = true
+    expect((await vault.snapshot()).items).toHaveLength(4)
+    storage.blank = false
+    expect((await vault.snapshot()).items).toHaveLength(4)
+  })
 })
 
 describe('audit', () => {

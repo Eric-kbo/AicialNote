@@ -10,11 +10,14 @@ export const SERVER_NAME = 'aicialnote'
 /** Filled in from package.json by build.mjs. Absent when the source runs unbundled, as in tests. */
 declare const __AICIALNOTE_MCP_VERSION__: string | undefined
 export const SERVER_VERSION = typeof __AICIALNOTE_MCP_VERSION__ === 'string' ? __AICIALNOTE_MCP_VERSION__ : '0.0.0-dev'
+const WEBSITE = 'https://aicialnotes.com'
 
 export interface ServerOptions {
   access: Access
   /** Shown when vault.json is missing: where the server looked and how to point it elsewhere. */
   missingVaultHelp: string
+  /** Sees every tool call's work as it starts, so the process can let it finish before exiting. */
+  onCall?: (work: Promise<unknown>) => void
 }
 
 const INSTRUCTIONS = `AicialNote is the user's own notebook of account details (logins, passwords, 2FA, recovery emails, proxies) and of free-form notes. It is stored in the user's own drive; this server reads and writes it on their computer.
@@ -34,12 +37,24 @@ Rules:
 /** Puts the handlers behind the MCP protocol: schemas, descriptions and error messages. */
 export function createServer(handlers: Handlers, options: ServerOptions): McpServer {
   const { access } = options
-  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: INSTRUCTIONS })
+  const server = new McpServer(
+    {
+      name: SERVER_NAME,
+      title: 'AicialNote',
+      version: SERVER_VERSION,
+      description: 'Your accounts, passwords, 2FA and notes, in your own Google Drive, OneDrive or folder.',
+      websiteUrl: WEBSITE,
+      icons: [{ src: `${WEBSITE}/favicon.svg`, mimeType: 'image/svg+xml', sizes: ['any'] }],
+    },
+    { instructions: INSTRUCTIONS },
+  )
 
   const reply = async (run: () => Promise<unknown>) => {
     try {
       handlers.setClient(server.server.getClientVersion()?.name)
-      const result = await run()
+      const work = run()
+      options.onCall?.(work)
+      const result = await work
       const text = typeof result === 'string' ? result : JSON.stringify(result)
       return { content: [{ type: 'text' as const, text }] }
     } catch (err) {
@@ -382,5 +397,11 @@ function explain(err: unknown, options: ServerOptions): string {
   if (err instanceof AuthError)
     return 'The sign-in to the drive has expired or was withdrawn. Tell the user to run `aicialnote-mcp login` in a terminal, then ask again.'
   if (err instanceof StorageError) return `The vault folder could not be read or written: ${err.message}`
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    return (
+      'The drive did not answer in time. If this call was meant to change something, look it up before you ' +
+      'repeat it: the change may have been saved before the answer was lost.'
+    )
+  }
   return `Unexpected error: ${err instanceof Error ? err.message : String(err)}`
 }

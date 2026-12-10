@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AuthError } from '@aicialnote/storage'
+import { AuthError, StorageError } from '@aicialnote/storage'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   checkServerUrl,
@@ -20,10 +20,20 @@ import { deviceCode, login } from '../src/login'
  * Stands in for the AicialNote server's device sign-in (server/internal/auth/device.go): the same routes, the same
  * JSON, and the same check of the verifier against the challenge.
  */
-function fakeBroker(options: { fail?: string; providers?: string[] } = {}) {
+function fakeBroker(
+  options: {
+    fail?: string
+    providers?: string[]
+    /** A server from before the device sign-in: none of the device routes exist. */
+    old?: boolean
+    /** The token route answers 503 this many times first, as during a restart. */
+    down?: number
+  } = {},
+) {
   const grants = new Map<string, string>()
   const seen: { tokenCalls: string[] } = { tokenCalls: [] }
   let sessions = 0
+  let down = options.down ?? 0
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
     const json = (status: number, body: unknown) => {
@@ -39,6 +49,7 @@ function fakeBroker(options: { fail?: string; providers?: string[] } = {}) {
         200,
         (options.providers ?? ['google']).map((id) => ({ id, name: id })),
       )
+    if (options.old && url.pathname.includes('/device')) return json(405, {})
     if (url.pathname === '/auth/google/login') {
       const port = url.searchParams.get('device_port')
       const result = options.fail ? `error=${options.fail}` : 'grant=G1'
@@ -59,6 +70,10 @@ function fakeBroker(options: { fail?: string; providers?: string[] } = {}) {
       const session = (req.headers.authorization ?? '').replace('Bearer ', '')
       seen.tokenCalls.push(session)
       if (session === 'revoked') return json(401, { error: 'signed_out' })
+      if (down > 0) {
+        down--
+        return json(503, {})
+      }
       sessions++
       return json(200, { accessToken: `AT${sessions}`, expiresAt: Date.now() + 3_600_000, session: `S${sessions}` })
     }
@@ -145,6 +160,15 @@ describe('login', () => {
     ).rejects.toThrow(/Nobody finished/)
   })
 
+  it('stops before opening the browser when the server cannot sign in a program', async () => {
+    broker = await fakeBroker({ old: true })
+    const opened: string[] = []
+    await expect(
+      login({ server: broker.url, log: () => {}, open: (url) => void opened.push(url), timeoutMs: 2000 }),
+    ).rejects.toThrow(/does not support signing in from this program/)
+    expect(opened).toEqual([])
+  })
+
   it('only talks to a server over https, or to one on this computer', () => {
     expect(checkServerUrl('https://aicialnotes.com/')).toBe('https://aicialnotes.com')
     expect(checkServerUrl('http://localhost:8080')).toBe('http://localhost:8080')
@@ -218,6 +242,21 @@ describe('saved sign-in', () => {
     expect(await writeLogin(file, sample('https://aicialnotes.com'), null)).toBe('plain')
     expect(await readLogin(file, null)).toEqual(sample('https://aicialnotes.com'))
   })
+
+  it('rides out a server restart, and reports it only when the server stays down', async () => {
+    broker = await fakeBroker({ down: 2 })
+    const file = join(dir, 'mcp-login.json')
+    await writeLogin(file, sample(broker.url))
+    expect(await createTokenProvider(file, sample(broker.url))()).toBe('AT1')
+    broker.close()
+
+    broker = await fakeBroker({ down: 10 })
+    await writeLogin(file, sample(broker.url))
+    const failed = await createTokenProvider(file, sample(broker.url))().catch((err: unknown) => err)
+    expect(failed).toBeInstanceOf(StorageError)
+    expect(failed).not.toBeInstanceOf(AuthError)
+    expect(broker.seen.tokenCalls).toHaveLength(4)
+  }, 15_000)
 
   it('reports a withdrawn sign-in as such', async () => {
     broker = await fakeBroker()

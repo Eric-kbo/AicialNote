@@ -232,6 +232,43 @@ The server follows the same rules as the app ([data-format.md](data-format.md)):
 - A vault written by a newer version of AicialNote is never touched: every tool fails with a message asking you to
   update.
 - A damaged file is skipped, reported by `vault_overview`, and never overwritten.
+- If the drive suddenly lists no accounts at all while the server knows more than three, the listing is treated as
+  a glitch and ignored, as the app does, so the assistant does not conclude your accounts are gone.
+- Every request to the drive and to the sign-in server has a time limit and is retried when the network or the
+  server drops for a moment (the AicialNote server restarts on every update). A tool call never hangs.
+- When the assistant closes the server, the calls in progress, and with them any write, finish first.
 
 Changes made through the assistant show up in the app on its next sync (within a minute, or when you switch back to
 the tab).
+
+## Releasing a new version (maintainers)
+
+The package is on npm as `aicialnote-mcp` and is listed in the official
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.Eric-kbo/aicialnote`, from which clients
+such as VS Code find it. The Registry stores only `packages/mcp/server.json`; the program itself comes from npm.
+
+1. **The server first.** `login` needs the device sign-in on the server it talks to. Before a release that relies
+   on something new there, deploy it and check: `curl -X POST https://aicialnotes.com/auth/device/session` must
+   answer 401 (405 means the deployed server is older; `login` then stops with "does not support signing in from
+   this program yet").
+2. **One version, three places.** Set `version` in `packages/mcp/package.json` and both `version` fields in
+   `packages/mcp/server.json` to the same value. `release.test.ts` fails when they differ, when `mcpName` and the
+   Registry name differ, or when the name is not spelled exactly like the GitHub account (`Eric-kbo`, with the
+   capital E: the Registry compares it as written).
+3. `pnpm lint && pnpm typecheck && pnpm test`, then check the packed tarball: `cd packages/mcp && npm pack`, install
+   it in an empty folder outside the repository and run it with `npx` (see the MCP gotchas in `CLAUDE.md`).
+4. **npm:** `pnpm publish:mcp` (publishes with the `beta` tag; needs `npm login` as a maintainer).
+5. **Registry**, after npm, because the Registry checks that the published package carries the same `mcpName`.
+   Get `mcp-publisher` from the
+   [registry releases](https://github.com/modelcontextprotocol/registry/releases) (`mcp-publisher_windows_amd64.tar.gz`
+   on Windows), then:
+
+   ```sh
+   cd packages/mcp
+   mcp-publisher login github     # sign in as Eric-kbo
+   mcp-publisher publish
+   curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Eric-kbo/aicialnote"
+   ```
+
+The Registry entry offers `AICIALNOTE_FOLDER` and `AICIALNOTE_READ_ONLY` as settings a client may fill in, but not
+`AICIALNOTE_ACCESS`: full access is chosen on the page that explains it, not in an install form.

@@ -1,6 +1,7 @@
 # Status
 
-Last updated: **2026-11-26**, when the local MCP server was added (D18). Update this file whenever something here changes.
+Last updated: **2026-12-10**, when the MCP server was hardened and prepared for the MCP Registry (D18). Update this
+file whenever something here changes.
 
 ## Where it stands
 
@@ -31,15 +32,17 @@ access, manual review (every operation is confirmed in the assistant) or no acce
   - 46 for core: format, TOTP against RFC 6238 vectors, smart paste, history/trash/readable rules, the note tree
     (ordering, flattening, depth limits, move/indent/outdent rules), page → Markdown/plain text, and the backup
     format and import rules (newer-wins, display-id renumbering, unfiling lost locations, newer format refused).
-  - 67 for the MCP server: the Node folder adapter against the adapter contract, Markdown → page body, the tools
+  - 74 for the MCP server: the Node folder adapter against the adapter contract, Markdown → page body, the tools
     (secrets never in search or in echoes, history on every change, conflict re-apply, trash, display-id
-    reservation, newer-format refusal) including calls over the protocol, the audit log, the browser sign-in
-    against a fake broker, the DPAPI-encrypted session file (Windows only; that test is skipped elsewhere), and
+    reservation, newer-format refusal, an empty drive listing ignored) including calls over the protocol, the
+    audit log, the browser sign-in against a fake broker (including a server without the device sign-in, and a
+    token request that rides out a restart), the Registry entry matching package.json, the DPAPI-encrypted session
+    file (Windows only; that test is skipped elsewhere), and
     the three access modes for passwords and 2FA: full access never asks, manual review asks about every read,
     add, change and delete and writes nothing on a "no", no access refuses without asking, and nothing else is
     ever asked about. The confirmation is tested over the real protocol with a test client (MCP elicitation) and
     on the browser page that replaces it in clients without elicitation.
-  - 9 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
+  - 10 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
     409/412 handling and the 401-refresh-once path.
   - Go: the full login → callback → token flow against a fake identity provider, PKCE/state, cookie flags,
     rotated refresh tokens, CSRF rejection, and sign-out on `invalid_grant`.
@@ -105,10 +108,17 @@ access, manual review (every operation is confirmed in the assistant) or no acce
 9. Team use (discussed 2026-11-08, deferred): either a shared synced folder, a shared cloud folder (needs broader
    OAuth scopes), or a separate database backend behind a domain-level `VaultBackend` interface with capability
    flags. Field-level merge would be needed for concurrent edits.
-10. MCP, next round (D18): publish `aicialnote-mcp` to npm (the package is ready and was verified from a packed
-    tarball in a clean folder through `npx`; publishing needs the owner's npm login: `cd packages/mcp && npm
-    publish`), try `login` against the deployed server with a real Google and a real Microsoft account, a "Connect
-    an AI assistant" page in the web app with copy-ready configuration, and note deletion.
+10. MCP, next round (D18). `aicialnote-mcp@0.1.0-beta.0` is on npm since 2026-12-04 (`beta` and `latest`), but
+    **its `login` does not work against aicialnotes.com yet**: the device sign-in exists only on the `mcp-server`
+    branch, and production (deployed from `main`) answers `POST /auth/device/session` with 405. A folder vault
+    works. 0.1.0-beta.1 is prepared on the branch and not published: it stops `login` with a clear message on such
+    a server instead of waiting in the browser, bounds every request in time and retries the token request through
+    a server restart, ignores an empty drive listing (as the app does), warms the cache at startup, lets calls in
+    progress finish when the client closes it, and carries the MCP Registry entry (`packages/mcp/server.json`,
+    `mcpName`). Release order, all owner steps ([mcp.md](mcp.md), "Releasing"): merge to `main` so the server
+    deploys, try `login` with a real Google and a real Microsoft account, `pnpm publish:mcp`, then
+    `mcp-publisher publish`. After that: a "Connect an AI assistant" page in the web app with copy-ready
+    configuration, a Claude Desktop bundle (`.mcpb`), and note deletion.
 11. Later: optional encryption (D6), a mirror to a second drive, an offline HTML export viewer, and desktop/mobile
     builds.
 12. More languages (D17). Twelve shipped on 2026-11-11 besides zh and en. To add one: `web/src/i18n/locales/<tag>.json`,

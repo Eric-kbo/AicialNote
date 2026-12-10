@@ -14,6 +14,8 @@ export interface LoginOptions {
   timeoutMs?: number
 }
 
+const REQUEST_TIMEOUT_MS = 20_000
+
 /** Failure codes the server puts on the callback, in words. */
 const REASONS: Record<string, string> = {
   access_denied: 'The sign-in was cancelled.',
@@ -32,6 +34,7 @@ const REASONS: Record<string, string> = {
 export async function login(options: LoginOptions): Promise<SavedLogin> {
   const { server, log } = options
   const provider = options.provider ?? (await onlyProvider(server))
+  await checkDeviceSupport(server)
   const verifier = randomBytes(32).toString('base64url')
   const challenge = createHash('sha256').update(verifier).digest('base64url')
   // Echoed by the server on the callback, so anything else that reaches the listener is ignored.
@@ -93,6 +96,7 @@ export async function login(options: LoginOptions): Promise<SavedLogin> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ grant, verifier }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
   } catch (err) {
     throw new Error(`Cannot reach ${server}`, { cause: err })
@@ -115,10 +119,36 @@ export function deviceCode(challenge: string) {
   return `${code.slice(0, 4)}-${code.slice(4)}`
 }
 
+/**
+ * A server older than the device sign-in would treat the sign-in link as an ordinary web login: the browser would
+ * end up in the web app and this program would wait for an answer that never comes. So ask first. An empty
+ * exchange is refused by a server that has the route (400/401) and unknown to one that does not (404/405).
+ */
+async function checkDeviceSupport(server: string) {
+  let status: number
+  try {
+    const res = await fetch(`${server}/auth/device/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    status = res.status
+  } catch (err) {
+    throw new Error(`Cannot reach ${server}`, { cause: err })
+  }
+  if (status === 404 || status === 405) {
+    throw new Error(
+      `${server} does not support signing in from this program yet. If you host it yourself, update it to the ` +
+        'latest AicialNote; otherwise use a folder on this computer for now (--folder).',
+    )
+  }
+}
+
 async function onlyProvider(server: string): Promise<CloudProvider> {
   let list: Array<{ id: string }>
   try {
-    const res = await fetch(`${server}/auth/providers`)
+    const res = await fetch(`${server}/auth/providers`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
     if (!res.ok) throw new Error(String(res.status))
     list = (await res.json()) as Array<{ id: string }>
   } catch (err) {

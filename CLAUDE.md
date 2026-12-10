@@ -196,6 +196,18 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
   `dist/aicialnote-mcp.mjs`, so all its dependencies are `devDependencies`. A `dependencies` entry on a workspace
   package breaks `npx` for every user. The version lives only in `package.json`; `build.mjs` injects it. To check
   a release: `npm pack`, install the tarball in an empty folder outside the repo, run it with `npx`.
+- The MCP Registry entry (`packages/mcp/server.json`) must name the same version as `package.json`, and its name
+  must equal `mcpName` and start with `io.github.Eric-kbo/`, capital E: the Registry compares the GitHub login as
+  GitHub spells it, and checks `mcpName` inside the published npm package. `release.test.ts` pins all three.
+  Release steps: docs/mcp.md, "Releasing".
+- `login` must not open the browser against a server without the device sign-in: such a server treats the link as
+  a web login, and the program waits forever. It probes `POST /auth/device/session` first (404/405 = too old);
+  `TestDeviceSessionAnswersTheProgramsProbe` pins the server's side.
+- On exit (stdin closed, SIGTERM) the server waits for the tool calls in flight, not only the vault's write queue: a
+  call can still be in input validation or waiting at `permit()`. A plain `process.exit` dropped both answers and
+  writes. The wait is bounded, because a call in manual review can wait a minute for the user.
+- A manual run of the built server without `--access full` uses manual review, and a test client without
+  elicitation then opens a confirmation page in the real browser.
 - Never point a test or a manual run at a real vault folder. Use `MemoryAdapter` or a temp directory. Without
   `--folder`, the CLI searches the usual locations and will find a real vault (it found `E:\AicialNote` here).
 - Checks that would refuse a write (an unknown status, an unknown template) run before `createItems`, which reserves

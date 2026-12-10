@@ -207,6 +207,17 @@ func TestDeviceSignInNeedsAClickOnTheConfirmationPage(t *testing.T) {
 }
 
 // The program computes the code by itself; packages/mcp/test/login.test.ts pins the same vector.
+// aicialnote-mcp login posts an empty exchange first (checkDeviceSupport in packages/mcp/src/login.ts) and takes
+// 404 or 405 to mean a server from before the device sign-in. This server must answer it with something else.
+func TestDeviceSessionAnswersTheProgramsProbe(t *testing.T) {
+	idp, _ := fakeProvider(t)
+	_, mux := newTestHandler(t, idp.URL)
+	res, _ := postJSON(mux, "/auth/device/session", map[string]string{}, "")
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("probe status %d, want 401", res.StatusCode)
+	}
+}
+
 func TestDeviceCodeVector(t *testing.T) {
 	if got := DeviceCode("47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"); got != "EE3C-A946" {
 		t.Fatalf("DeviceCode = %s", got)

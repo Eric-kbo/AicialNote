@@ -1,6 +1,7 @@
 {
   "name": "aicialnote-mcp",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.1",
+  "mcpName": "io.github.Eric-kbo/aicialnote",
   "description": "MCP server for AicialNote: lets an AI assistant save and look up your accounts, passwords, 2FA and notes in your own Google Drive, OneDrive or local folder",
   "keywords": [
     "mcp",

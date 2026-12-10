@@ -358,10 +358,52 @@ async function main() {
     },
   })
   const handlers = createHandlers(vault, access, audit, gate)
-  const server = createServer(handlers, { access, missingVaultHelp: source.missingHelp })
+  const calls = new Set<Promise<unknown>>()
+  const server = createServer(handlers, {
+    access,
+    missingVaultHelp: source.missingHelp,
+    onCall: (work) => {
+      calls.add(work)
+      const forget = () => calls.delete(work)
+      work.then(forget, forget)
+    },
+  })
   prompt = clientPrompt(server)
   await server.connect(new StdioServerTransport())
+
+  // A vault in the cloud is read file by file the first time, which takes a while for a large one. Start now, so
+  // the first question does not wait for it (or run into the client's timeout). Calls queue behind this read
+  // instead of starting a second one. A failure here is reported by the first tool call, with its explanation.
+  vault.snapshot().catch(() => {})
+
+  // The client ends the server by closing stdin or with a signal. Let the tool calls in progress (and with them any
+  // write) and the audit log finish first, but never hang on the way out: a call can be waiting for the user.
+  let stopping = false
+  const stop = () => {
+    if (stopping) return
+    stopping = true
+    const settle = async () => {
+      // Requests read just before stdin closed may still be on their way to a handler; give them a turn.
+      for (;;) {
+        await new Promise((r) => setImmediate(r))
+        if (calls.size === 0) break
+        await Promise.allSettled([...calls])
+      }
+      await vault.idle()
+      await audit.flush()
+    }
+    const done = settle()
+    const deadline = new Promise((r) => setTimeout(r, SHUTDOWN_GRACE_MS).unref())
+    void Promise.race([done, deadline]).finally(() => process.exit(0))
+  }
+  process.stdin.on('end', stop)
+  process.stdin.on('close', stop)
+  process.on('SIGINT', stop)
+  process.on('SIGTERM', stop)
 }
+
+/** How long a write in progress may take to finish once the client has asked the server to stop. */
+const SHUTDOWN_GRACE_MS = 10_000
 
 main().catch((err) => {
   process.stderr.write(`[aicialnote-mcp] ${err instanceof Error ? err.message : String(err)}\n`)

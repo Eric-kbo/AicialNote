@@ -58,6 +58,8 @@ export interface WriteResult<T> {
 }
 
 const RETRIES = 4
+/** An empty listing is taken at its word only while at most this many files are known (see `sync`). */
+const EMPTY_LISTING_TRUST = 3
 
 /**
  * The vault as the MCP tools use it: every call first brings the in-memory copy up to date with the folder, and
@@ -91,6 +93,11 @@ export class Vault {
     return run
   }
 
+  /** Resolves once the call in progress, if any, has finished. Used to let a write complete before exiting. */
+  idle(): Promise<void> {
+    return this.queue.then(() => {})
+  }
+
   // --- reading -----------------------------------------------------------------
 
   snapshot(): Promise<Snapshot> {
@@ -117,6 +124,9 @@ export class Vault {
     read: (id: string) => Promise<T | null>,
     unreadable: Set<string>,
   ) {
+    // Drives sometimes answer a listing with nothing at all. Believing that would make every account vanish
+    // from search, and an assistant would then save them again. The web app's sync ignores it the same way.
+    if (files.length === 0 && cache.size > EMPTY_LISTING_TRUST) return
     const listed = new Set(files.map((f) => f.id))
     for (const id of [...cache.keys()]) if (!listed.has(id)) cache.delete(id)
     const changed = files.filter((f) => cache.get(f.id)?.etag !== f.etag)

@@ -120,6 +120,12 @@ export function checkServerUrl(input: string): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
 }
 
+const TOKEN_ATTEMPTS = 4
+const TOKEN_TIMEOUT_MS = 20_000
+/** 0.5 s, 1.5 s, 3 s: about five seconds in all, longer than the server takes to restart. */
+const retryDelay = (attempt: number) => [500, 1500, 3000][attempt - 1] ?? 3000
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
 interface TokenResponse {
   accessToken: string
   expiresAt: number
@@ -137,20 +143,35 @@ export function createTokenProvider(file: string, initial: SavedLogin): TokenPro
 
   const refresh = async (): Promise<TokenResponse> => {
     const login = (await readLogin(file)) ?? initial
-    let res: Response
-    try {
-      res = await fetch(`${login.server}/auth/${login.provider}/device-token`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${login.session}` },
-      })
-    } catch (err) {
-      throw new StorageError('Cannot reach the AicialNote server', 0, { cause: err })
+    // The server restarts on every deploy, and a network can drop for a moment. Neither should fail the
+    // assistant's tool call, so a failure to get an answer is retried a few times before it is reported.
+    for (let attempt = 1; ; attempt++) {
+      const last = attempt >= TOKEN_ATTEMPTS
+      let res: Response
+      let body: TokenResponse
+      try {
+        res = await fetch(`${login.server}/auth/${login.provider}/device-token`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${login.session}` },
+          signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+        })
+        if (res.status === 401) throw new AuthError()
+        if (res.status === 429 || res.status >= 500) {
+          if (last) throw new StorageError(`Token request failed (${res.status})`, res.status)
+          await sleep(retryDelay(attempt))
+          continue
+        }
+        if (!res.ok) throw new StorageError(`Token request failed (${res.status})`, res.status)
+        body = (await res.json()) as TokenResponse
+      } catch (err) {
+        if (err instanceof StorageError) throw err
+        if (last) throw new StorageError('Cannot reach the AicialNote server', 0, { cause: err })
+        await sleep(retryDelay(attempt))
+        continue
+      }
+      if (body.session && body.session !== login.session) await writeLogin(file, { ...login, session: body.session })
+      return body
     }
-    if (res.status === 401) throw new AuthError()
-    if (!res.ok) throw new StorageError(`Token request failed (${res.status})`, res.status)
-    const body = (await res.json()) as TokenResponse
-    if (body.session && body.session !== login.session) await writeLogin(file, { ...login, session: body.session })
-    return body
   }
 
   return async (force = false) => {
