@@ -36,6 +36,7 @@ pnpm screenshots [dir]  # light/dark and zh/en screenshots, needs `pnpm dev` run
 pnpm build              # web build embedded into server/bin/aicialnote(.exe)
 pnpm build:linux        # same, cross-compiled: server/bin/aicialnote-linux-amd64
 pnpm build:mcp          # the MCP server as one file: packages/mcp/dist/aicialnote-mcp.mjs
+pnpm smoke:mcp          # builds it, then drives the built program over stdio in a temp vault (every tool, every mode)
 ```
 
 A change counts as done only when `lint`, `typecheck` and `test` pass. For UI changes, `smoke` must also pass and you

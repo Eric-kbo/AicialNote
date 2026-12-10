@@ -81,6 +81,35 @@ describe('saving accounts', () => {
     expect(JSON.stringify(result)).not.toMatch(/proxy-pass|tok_123|4321/)
   })
 
+  it('files common synonyms under the card’s own fields, in the vault’s language', async () => {
+    // What a real assistant sent for "代理 … 洛杉矶 到期 2026-12-31": labels of its own choosing, in English.
+    const { storage, tools } = await setup()
+    await tools.addAccounts({
+      accounts: [
+        {
+          template: 'proxy',
+          fields: [
+            { label: 'Host', value: '45.77.12.3:1080' },
+            { label: 'Location', value: '洛杉矶' },
+            { label: 'Expiry date', value: '2026-12-31' },
+          ],
+        },
+        {
+          template: 'proxy',
+          fields: [
+            { label: 'IP', value: '1.2.3.4:8080' },
+            { label: '城市', value: '纽约' },
+            { label: '到期日', value: '2027-01-15' },
+          ],
+        },
+      ],
+    })
+    for (const path of itemPaths(storage)) {
+      const labels = parseItem(await fileOf(storage, path)).cards[0]!.fields.map((f) => f.label)
+      expect(labels).toEqual(['地址', '地区', '过期时间'])
+    }
+  })
+
   it('saves nothing when the text holds no account details or the request is malformed', async () => {
     const { storage, tools } = await setup()
     await expect(tools.addAccounts({ text: '今天天气不错' })).rejects.toThrow(/nothing was saved/)

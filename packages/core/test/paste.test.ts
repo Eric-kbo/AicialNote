@@ -80,6 +80,17 @@ describe('parsePaste', () => {
     expect(roles('账号 a@gmail.com 地区：美国')).toMatchObject({ region: '美国' })
   })
 
+  it('knows the usual words for where a proxy is and when it expires', () => {
+    expect(roles('IP: 1.2.3.4:8080\n城市：洛杉矶\n到期日：2026-12-31')).toMatchObject({
+      region: '洛杉矶',
+      expires: '2026-12-31',
+    })
+    expect(roles('Host: 1.2.3.4:8080\nLocation: Los Angeles\nExpiry date: 2026-12-31')).toMatchObject({
+      region: 'Los Angeles',
+      expires: '2026-12-31',
+    })
+  })
+
   it('parses bulk lines with mixed shapes', () => {
     const r = parsePaste('a1@gmail.com----Pw1----a1.rec@outlook.com\na2@gmail.com Pw2\n198.51.100.9:8001:pxuser:pxpass')
     expect(r.mode).toBe('bulk')

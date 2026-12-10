@@ -255,7 +255,8 @@ such as VS Code find it. The Registry stores only `packages/mcp/server.json`; th
    `packages/mcp/server.json` to the same value. `release.test.ts` fails when they differ, when `mcpName` and the
    Registry name differ, or when the name is not spelled exactly like the GitHub account (`Eric-kbo`, with the
    capital E: the Registry compares it as written).
-3. `pnpm lint && pnpm typecheck && pnpm test`, then check the packed tarball: `cd packages/mcp && npm pack`, install
+3. `pnpm lint && pnpm typecheck && pnpm test && pnpm smoke:mcp` (the last one starts the built program the way an
+   assistant does and goes through every tool and mode in a temporary vault), then check the packed tarball: `cd packages/mcp && npm pack`, install
    it in an empty folder outside the repository and run it with `npx` (see the MCP gotchas in `CLAUDE.md`).
 4. **npm:** `pnpm publish:mcp` (publishes with the `beta` tag; needs `npm login` as a maintainer).
 5. **Registry**, after npm, because the Registry checks that the published package carries the same `mcpName`.

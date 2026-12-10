@@ -617,7 +617,10 @@ export function createHandlers(
           lines.push(`${'  '.repeat(depth)}- ${n.kind} "${n.title}" id=${n.id}${count}`)
           if (n.kind !== 'accountList') walk(n.id, depth + 1)
         }
-        if (accounts) lines.push(`${'  '.repeat(depth)}- (${accounts} accounts filed here directly)`)
+        if (accounts) {
+          const count = accounts === 1 ? '1 account' : `${accounts} accounts`
+          lines.push(`${'  '.repeat(depth)}- (${count} filed here directly)`)
+        }
       }
       walk(null, 0)
       return lines.length

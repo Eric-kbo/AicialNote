@@ -187,8 +187,26 @@ const LABELS: Array<[FieldRole, string[]]> = [
   ['username', ['用户名', 'username', 'user']],
   ['phone', ['手机号码', '手机号', '手机', '电话', 'phone', 'mobile', 'tel']],
   ['host', ['代理地址', '代理', 'proxy', 'ip地址', 'ip', 'host', '服务器地址', '服务器', '主机', '地址']],
-  ['region', ['地区', '国家', 'region', 'country']],
-  ['expires', ['过期时间', '到期时间', '到期', '有效期至', 'expires', 'expiry', 'expire']],
+  ['region', ['地区', '国家', '城市', '所在地', 'region', 'country', 'city', 'location']],
+  [
+    'expires',
+    [
+      '过期时间',
+      '过期日期',
+      '到期时间',
+      '到期日期',
+      '到期日',
+      '到期',
+      '有效期至',
+      'expires',
+      'expiry date',
+      'expiration date',
+      'expiration',
+      'expiry',
+      'expire',
+      'valid until',
+    ],
+  ],
   ['url', ['网址', '链接', 'url', 'website', 'site']],
 ]
 

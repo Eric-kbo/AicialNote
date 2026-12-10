@@ -15,6 +15,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @aicialnote/core --filter @aicialnote/storage --filter aicialnote-mcp --filter @aicialnote/web test && cd server && go test ./...",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:mcp": "pnpm build:mcp && pnpm --filter aicialnote-mcp smoke",
     "screenshots": "node scripts/screenshots.mjs",
     "lint": "biome check .",
     "format": "biome check --write .",
