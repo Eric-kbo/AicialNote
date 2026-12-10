@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Eric-kbo/aicialnote",
+  "title": "AicialNote",
+  "description": "Save and look up accounts, passwords, 2FA and notes in your own Google Drive, OneDrive or folder.",
+  "version": "0.1.0-beta.1",
+  "websiteUrl": "https://github.com/Eric-kbo/AicialNote/blob/main/docs/mcp.md",
+  "icons": [{ "src": "https://aicialnotes.com/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"] }],
+  "repository": {
+    "url": "https://github.com/Eric-kbo/AicialNote",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "aicialnote-mcp",
+      "version": "0.1.0-beta.1",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "AICIALNOTE_FOLDER",
+          "description": "A folder on this computer that holds the vault (vault.json). Leave empty to use the drive you signed in to with `npx aicialnote-mcp login`.",
+          "format": "filepath",
+          "isRequired": false
+        },
+        {
+          "name": "AICIALNOTE_READ_ONLY",
+          "description": "Set to 1 so the assistant can look things up but not add, change or delete.",
+          "format": "boolean",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

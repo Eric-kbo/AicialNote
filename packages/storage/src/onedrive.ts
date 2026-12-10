@@ -1,10 +1,11 @@
-import { authedFetch, failure, type TokenProvider } from './http'
+import { authedFetch, failure, requestSignal, type TokenProvider } from './http'
 import {
   ConflictError,
   type FileMeta,
   normalizePath,
   type ReadResult,
   type StorageAdapter,
+  StorageError,
   splitPath,
   type WriteOptions,
 } from './types'
@@ -55,7 +56,7 @@ export class OneDriveAdapter implements StorageAdapter {
     const item = (await res.json()) as DriveItem
     const downloadUrl = item['@microsoft.graph.downloadUrl']
     const content = downloadUrl
-      ? await fetch(downloadUrl)
+      ? await download(downloadUrl)
       : await authedFetch(this.getToken, `${GRAPH}:/${encodePath(p)}:/content`)
     if (!content.ok) throw await failure(content, `Download ${p}`)
     return { text: await content.text(), etag: item.eTag }
@@ -79,6 +80,18 @@ export class OneDriveAdapter implements StorageAdapter {
     const res = await authedFetch(this.getToken, `${GRAPH}:/${encodePath(p)}`, { method: 'DELETE' })
     if (res.status === 404 || res.ok) return
     throw await failure(res, `Delete ${p}`)
+  }
+}
+
+/**
+ * Fetches a `@microsoft.graph.downloadUrl`. It is pre-authenticated, so it gets no bearer token, but it gets the
+ * same time bound as every other request and its network failures read as a `StorageError`.
+ */
+async function download(url: string): Promise<Response> {
+  try {
+    return await fetch(url, { signal: requestSignal() })
+  } catch (err) {
+    throw new StorageError('Network error', 0, { cause: err })
   }
 }
 

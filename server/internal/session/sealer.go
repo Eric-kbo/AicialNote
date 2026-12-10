@@ -76,6 +76,16 @@ func (s *Sealer) open(name, value string, v any) error {
 	return nil
 }
 
+// Seal encrypts v for use outside a cookie. name binds the value to its purpose, exactly as a cookie name does.
+func (s *Sealer) Seal(name string, v any, ttl time.Duration) (string, error) {
+	return s.seal(name, v, ttl)
+}
+
+// Open decrypts a value made by Seal under the same name.
+func (s *Sealer) Open(name, value string, v any) error {
+	return s.open(name, value, v)
+}
+
 // CookieOptions control where and how a sealed cookie is sent.
 type CookieOptions struct {
 	Path     string

@@ -67,6 +67,9 @@ opposite:
 - **Notebooks.** Notebooks, sections and pages with a rich text editor, in the style of OneNote. Accounts can be
   filed into sections next to your notes.
 - **Local-first.** Reads and writes are instant and work offline. Syncing happens in the background.
+- **Works with AI assistants.** A local [MCP server](docs/mcp.md) lets Claude, Cursor, Codex and other assistants
+  save accounts you hand them and look them up later. It runs on your computer. The assistant can work with
+  everything in the vault; for passwords and 2FA you choose: full access, manual review of every operation, or no access.
 - **Import and export.** Full JSON backups, CSV and Markdown exports, and a restore from any `trash/` copy.
 - **Keyboard-first.** `Ctrl/⌘ K`, `/`, `J`/`K`, `N`, `Ctrl/⌘ V`. Light and dark themes, Chinese and English UI.
 
