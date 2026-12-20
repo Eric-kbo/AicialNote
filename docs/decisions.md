@@ -105,11 +105,11 @@ constraint.
 - **Deliberately not** shadcn's default styles: the owner explicitly wants no "AI look". The visual system lives in
   `web/src/styles.css` and [design.md](design.md).
 
-## D12. Licence: AGPL-3.0 (decided 2026-11-11)
+## D12. Project licence
 
-- `AGPL-3.0-only`, in `LICENSE`. It stops others from running a closed hosted fork: anyone who serves a modified
-  version must publish its source (Bitwarden uses the same model).
-- **Rejected:** MIT. It would allow wider reuse, but also a closed hosted copy of a tool that handles passwords.
+- **2026-12-20:** The project switched to the [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE).
+- **2026-11-11:** The project chose `AGPL-3.0-only` for its initial public release. The licence required anyone
+  serving a modified version to offer its source code to users over the network.
 - The official instance's domain and contact address are build-time defaults (`VITE_SITE_HOST`,
   `VITE_CONTACT_EMAIL` in `web/src/lib/links.ts`), so a self-hosted build shows its own on the privacy and terms
   pages. See [self-hosting.md](self-hosting.md#2-configure).

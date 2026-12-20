@@ -6,11 +6,11 @@
 
 **アカウント情報とノートを、あなた自身のクラウドドライブに。**
 
-ログイン情報、パスワード、2FA、予備のメールアドレス、プロキシを管理するオープンソースのツールです。<br>
+ログイン情報、パスワード、2FA、予備のメールアドレス、プロキシを管理するツールです。<br>
 サーバー側にデータベースはありません。データはあなたの Google Drive または OneDrive にプレーンなファイルとして保存されます。
 
 [![ウェブサイト](https://img.shields.io/badge/ウェブサイト-aicialnotes.com-3e63dd)](https://aicialnotes.com)
-[![ライセンス: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3e63dd)](../../LICENSE)
+[![ライセンス: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-3e63dd)](../../LICENSE)
 [![CI](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml/badge.svg)](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml)
 ![ステータス: アルファ](https://img.shields.io/badge/status-alpha-orange)
 
@@ -181,9 +181,6 @@ Issue と Pull Request を歓迎します（英語または中国語で）。ま
 
 ## ライセンス
 
-AicialNote はフリーソフトウェアであり、**[GNU Affero General Public License v3.0](../../LICENSE)** の下でライセンスされています。
-
-このソフトウェアは自由に使用、調査、改変、再配布できます。改変したバージョンを実行し、ネットワーク経由で他者に利用させる場合は、
-同じライセンスの下でソースコードを公開する必要があります。
+AicialNote のソースコードは **[MIT + NO CLAUDE ライセンス（MITNC-1.0）](../../LICENSE)** の下で公開されています。
 
 Copyright © 2026 Eric-kbo

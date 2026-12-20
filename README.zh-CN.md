@@ -6,11 +6,11 @@
 
 **账号资料和笔记，存在你自己的云盘里。**
 
-开源的账号资料管理工具：账号、密码、2FA、辅助邮箱、代理 IP。<br>
+账号资料管理工具，支持账号、密码、2FA、辅助邮箱和代理 IP。<br>
 服务器上没有数据库，数据以普通文件的形式保存在你自己的 Google Drive 或 OneDrive 中。
 
 [![官网](https://img.shields.io/badge/官网-aicialnotes.com-3e63dd)](https://aicialnotes.com)
-[![许可证: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3e63dd)](LICENSE)
+[![许可证: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-3e63dd)](LICENSE)
 [![CI](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml/badge.svg)](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml)
 ![状态: Alpha](https://img.shields.io/badge/status-alpha-orange)
 
@@ -171,8 +171,6 @@ pnpm build          # 打包成单个二进制：server/bin/aicialnote
 
 ## 许可证
 
-AicialNote 是自由软件，基于 **[GNU Affero 通用公共许可证 v3.0（AGPL-3.0）](LICENSE)** 发布。
-
-你可以自由使用、研究、修改和再分发。如果你运行修改后的版本并通过网络提供给他人使用，必须以同样的许可证公开你的源代码。
+AicialNote 依据 **[MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)** 公开源代码。
 
 Copyright © 2026 Eric-kbo

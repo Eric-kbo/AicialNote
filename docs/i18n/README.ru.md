@@ -6,11 +6,11 @@
 
 **Ваши аккаунты и заметки — в вашем собственном облачном хранилище.**
 
-Менеджер с открытым исходным кодом для логинов, паролей, 2FA, резервных адресов почты и прокси.<br>
+Менеджер для логинов, паролей, 2FA, резервных адресов почты и прокси.<br>
 Без базы данных на сервере: данные хранятся в вашем Google Drive или OneDrive в виде обычных файлов.
 
 [![Сайт](https://img.shields.io/badge/сайт-aicialnotes.com-3e63dd)](https://aicialnotes.com)
-[![Лицензия: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3e63dd)](../../LICENSE)
+[![Лицензия: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-3e63dd)](../../LICENSE)
 [![CI](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml/badge.svg)](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml)
 ![Статус: альфа](https://img.shields.io/badge/status-alpha-orange)
 
@@ -185,10 +185,6 @@ Issues и pull requests приветствуются на английском �
 
 ## Лицензия
 
-AicialNote — свободное программное обеспечение, распространяемое по лицензии
-**[GNU Affero General Public License v3.0](../../LICENSE)**.
-
-Вы можете использовать, изучать, изменять и распространять его. Если вы запускаете изменённую версию и предоставляете её
-другим пользователям по сети, вы обязаны опубликовать свой исходный код под той же лицензией.
+Исходный код AicialNote доступен по лицензии **[MIT + NO CLAUDE (MITNC-1.0)](../../LICENSE)**.
 
 Copyright © 2026 Eric-kbo

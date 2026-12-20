@@ -6,11 +6,11 @@
 
 **帳號資料和筆記，存在你自己的雲端硬碟裡。**
 
-開源的帳號資料管理工具：帳號、密碼、2FA、備援電子郵件、代理 IP。<br>
+帳號資料管理工具，支援帳號、密碼、2FA、備援電子郵件和代理 IP。<br>
 伺服器上沒有資料庫，資料以一般檔案的形式儲存在你自己的 Google Drive 或 OneDrive 中。
 
 [![官網](https://img.shields.io/badge/官網-aicialnotes.com-3e63dd)](https://aicialnotes.com)
-[![授權條款: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3e63dd)](../../LICENSE)
+[![授權條款: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-3e63dd)](../../LICENSE)
 [![CI](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml/badge.svg)](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml)
 ![狀態: Alpha](https://img.shields.io/badge/status-alpha-orange)
 
@@ -173,8 +173,6 @@ pnpm build          # 內嵌網頁應用程式的單一執行檔：server/bin/ai
 
 ## 授權條款
 
-AicialNote 是自由軟體，採用 **[GNU Affero 通用公共授權條款 v3.0](../../LICENSE)** 授權。
-
-你可以使用、研究、修改和重新散布它。如果你執行修改過的版本，並讓他人透過網路使用，就必須以相同的授權條款公開你的原始碼。
+AicialNote 依據 **[MIT + NO CLAUDE 授權條款（MITNC-1.0）](../../LICENSE)** 公開原始碼。
 
 Copyright © 2026 Eric-kbo

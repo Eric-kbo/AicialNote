@@ -46,4 +46,4 @@ in light and dark mode.
 - Describe what changed and how you tested it. Add screenshots for UI changes.
 - Biome formats the code: `pnpm format`.
 
-By contributing you agree that your contribution is licensed under the project's [AGPL-3.0](LICENSE) licence.
+By contributing you agree that your contribution is licensed under the project's [MITNC-1.0](LICENSE) licence.

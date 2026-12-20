@@ -6,11 +6,11 @@
 
 **Suas contas e anotações, no seu próprio armazenamento em nuvem.**
 
-Um gerenciador de código aberto para logins, senhas, 2FA, e-mails de recuperação e proxies.<br>
+Um gerenciador para logins, senhas, 2FA, e-mails de recuperação e proxies.<br>
 Sem banco de dados no servidor: seus dados ficam no seu Google Drive ou OneDrive como arquivos comuns.
 
 [![Site](https://img.shields.io/badge/site-aicialnotes.com-3e63dd)](https://aicialnotes.com)
-[![Licença: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3e63dd)](../../LICENSE)
+[![Licença: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-3e63dd)](../../LICENSE)
 [![CI](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml/badge.svg)](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml)
 ![Status: alfa](https://img.shields.io/badge/status-alpha-orange)
 
@@ -188,9 +188,6 @@ qualquer coisa maior que uma correção de bug, abra uma issue antes para que po
 
 ## Licença
 
-O AicialNote é software livre, licenciado sob a **[GNU Affero General Public License v3.0](../../LICENSE)**.
-
-Você pode usá-lo, estudá-lo, modificá-lo e redistribuí-lo. Se você executar uma versão modificada e permitir que outras
-pessoas a usem por meio de uma rede, deverá publicar seu código-fonte sob a mesma licença.
+O código-fonte do AicialNote está disponível sob a licença **[MIT + NO CLAUDE (MITNC-1.0)](../../LICENSE)**.
 
 Copyright © 2026 Eric-kbo

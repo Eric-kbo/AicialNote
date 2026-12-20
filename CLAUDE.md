@@ -12,7 +12,7 @@ Read this before changing anything. It is written for both human contributors an
 
 ## What this is
 
-AicialNote is an open-source manager for account details: logins, passwords, 2FA, recovery emails and proxies. It
+AicialNote is a manager for account details: logins, passwords, 2FA, recovery emails and proxies. It
 replaces the owner's OneNote pages. Data lives in the **user's own** Google Drive or OneDrive as JSON, with Markdown and
 CSV copies generated next to it. The site is a thin client. The Go server is only an OAuth broker and never sees user
 data.

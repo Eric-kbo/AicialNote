@@ -6,11 +6,11 @@
 
 **Your accounts and notes, in your own cloud drive.**
 
-An open-source manager for logins, passwords, 2FA, recovery emails and proxies.<br>
+A manager for logins, passwords, 2FA, recovery emails and proxies.<br>
 No server-side database: your data stays in your Google Drive or OneDrive as plain files.
 
 [![Website](https://img.shields.io/badge/website-aicialnotes.com-3e63dd)](https://aicialnotes.com)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3e63dd)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-3e63dd)](LICENSE)
 [![CI](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml/badge.svg)](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
 
@@ -181,9 +181,6 @@ anything larger than a bug fix, please open an issue first so we can agree on th
 
 ## License
 
-AicialNote is free software, licensed under the **[GNU Affero General Public License v3.0](LICENSE)**.
-
-You may use, study, modify and redistribute it. If you run a modified version and let others use it over a network,
-you must publish your source code under the same licence.
+AicialNote is source-available under the **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**.
 
 Copyright © 2026 Eric-kbo

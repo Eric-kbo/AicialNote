@@ -1,7 +1,7 @@
 {
   "name": "aicialnote",
   "private": true,
-  "license": "AGPL-3.0-only",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": "github:Eric-kbo/AicialNote",
   "type": "module",
   "packageManager": "pnpm@10.33.0",

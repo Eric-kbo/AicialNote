@@ -6,11 +6,11 @@
 
 **계정 정보와 노트를 내 클라우드 드라이브에.**
 
-로그인 정보, 비밀번호, 2FA, 복구 이메일, 프록시를 관리하는 오픈 소스 도구입니다.<br>
+로그인 정보, 비밀번호, 2FA, 복구 이메일, 프록시를 관리하는 도구입니다.<br>
 서버 측 데이터베이스가 없습니다. 데이터는 일반 파일 형태로 사용자의 Google Drive 또는 OneDrive에 저장됩니다.
 
 [![웹사이트](https://img.shields.io/badge/웹사이트-aicialnotes.com-3e63dd)](https://aicialnotes.com)
-[![라이선스: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-3e63dd)](../../LICENSE)
+[![라이선스: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-3e63dd)](../../LICENSE)
 [![CI](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml/badge.svg)](https://github.com/Eric-kbo/AnNote/actions/workflows/ci.yml)
 ![상태: 알파](https://img.shields.io/badge/status-alpha-orange)
 
@@ -180,9 +180,6 @@ pnpm build          # 웹 앱이 내장된 단일 바이너리: server/bin/aicia
 
 ## 라이선스
 
-AicialNote는 **[GNU Affero General Public License v3.0](../../LICENSE)** 라이선스로 배포되는 자유 소프트웨어입니다.
-
-누구나 사용, 연구, 수정, 재배포할 수 있습니다. 수정한 버전을 실행하여 네트워크를 통해 다른 사람이 사용하게 하는 경우,
-동일한 라이선스로 소스 코드를 공개해야 합니다.
+AicialNote의 소스 코드는 **[MIT + NO CLAUDE 라이선스(MITNC-1.0)](../../LICENSE)**로 공개됩니다.
 
 Copyright © 2026 Eric-kbo

@@ -1,6 +1,8 @@
 # Status
 
-Last updated: **2026-11-11**, when the repository was prepared for its public release (AGPL-3.0, see D12). Update this file whenever something here changes.
+The project switched to [MITNC-1.0](../LICENSE) on **2026-12-20**. See [D12](decisions.md#d12-project-licence) for the licence history.
+
+The project status below was last reviewed on **2026-11-11**.
 
 ## Where it stands
 
