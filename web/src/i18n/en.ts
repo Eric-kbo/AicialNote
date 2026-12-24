@@ -204,6 +204,7 @@ export const en: Record<keyof typeof zh, string> = {
   'paste.cancel': 'Cancel',
   'paste.created': '{n, plural, one {Created # ID} other {Created # IDs}}',
   'paste.noValues': 'No fields recognised. Everything goes to notes.',
+  'paste.fields': 'Fields',
 
   'role.account': 'Account',
   'role.username': 'Username',

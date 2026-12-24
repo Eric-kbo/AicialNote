@@ -5,23 +5,27 @@ import { CUSTOM_TEMPLATE_ID, createCard, createField, ROLE_DEFAULTS, TEMPLATES }
 import { isTotpSecret } from './totp'
 
 /**
- * Smart paste: turns whatever a message / a colleague / an old note gave you
+ * Smart paste: turns whatever a message / a colleague / a seller / an old note gave you
  * into structured values.
  *
  * Supported shapes:
  *   1. Labelled text   "账号 a@gmail.com 密码 xyz 辅助邮箱 b@x.com 温馨提示 …"
- *   2. Delimited line  "a@gmail.com----xyz----b@x.com----JBSWY3DPEHPK3PXP"
- *   3. Bulk            many delimited lines → one entry per line
+ *   2. Delimited line  "a@gmail.com----xyz----b@x.com----JBSWY3DPEHPK3PXP", or with "--", "——", "|", tab, ";", ",",
+ *                      " / ", ":" or spaces (ASCII or full width). The values are told apart by their shape.
+ *   3. Bulk            many delimited lines → one entry per line. A header row ("邮箱----密码----2FA", CSV, a
+ *                      Markdown table, "格式：账号----密码") names the columns, and then the header decides.
  *   4. Loose tokens    "a@gmail.com xyz"
  *   5. One field per line, "Label: value", which is also what "copy card" produces.
  *      The whole rest of the line is the value, and labels without a role still become fields.
+ *      When the record's first label (or its account / host label) comes again, the next record starts.
+ *   6. Blocks of one value per line, separated by blank lines → one entry per block.
  */
 
 export interface ParsedValue {
   /** Absent for a labelled value that has no known role ("带宽: 10 Mbps"). It becomes a field of its own. */
   role?: FieldRole
   value: string
-  /** The label the value was pasted with, on "Label: value" lines. */
+  /** The label the value was pasted with, on "Label: value" lines and under a header row. */
   label?: string
   type?: FieldType
 }
@@ -41,14 +45,29 @@ export interface PasteResult {
 
 // --- value classifiers -------------------------------------------------------
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+// The domain ends in a letter TLD, so "a@gmail.com----pw" or "a@gmail.com:pw" is not one address.
+const EMAIL = /^[\p{L}\p{N}._%+'-]+@(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}$/u
 const URL_RE = /^https?:\/\/\S+$/i
 const IPV4 = String.raw`(?:\d{1,3}\.){3}\d{1,3}`
-const HOST_PORT = new RegExp(String.raw`^(?:${IPV4}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d{2,5})?$`, 'i')
-const PROXY_COMBO = new RegExp(String.raw`^(${IPV4}|[a-z0-9-]+(?:\.[a-z0-9-]+)+):(\d{2,5}):([^:\s]+):(\S+)$`, 'i')
+const HOST = String.raw`(?:${IPV4}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)`
+const HOST_PORT = new RegExp(String.raw`^${HOST}(?::\d{2,5})?$`, 'i')
+const IPV4_ONLY = new RegExp(`^${IPV4}$`)
+const DOMAIN_ONLY = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i
+const PORT = /^\d{2,5}$/
 // The scheme (socks5://, http://) is captured so the address keeps it.
-const PROXY_AT = new RegExp(String.raw`^(?:(\w+):\/\/)?([^:\s@]+):([^\s@]+)@(${IPV4}|[a-z0-9.-]+):(\d{2,5})$`, 'i')
+const SCHEME = String.raw`(?:([a-z][a-z0-9+.-]*):\/\/)?`
+// host:port:user:pass (the password may contain colons)
+const PROXY_COMBO = new RegExp(String.raw`^${SCHEME}(${HOST}):(\d{2,5}):([^:\s]+):(\S+)$`, 'i')
+// user:pass@host:port
+const PROXY_AT = new RegExp(String.raw`^${SCHEME}([^:\s@/]+):([^\s@]+)@(${HOST}):(\d{2,5})\/?$`, 'i')
+// host:port@user:pass
+const PROXY_AT_REVERSED = new RegExp(String.raw`^${SCHEME}(${HOST}):(\d{2,5})@([^:\s@]+):(\S+)$`, 'i')
+// user:pass:host:port
+const PROXY_COMBO_REVERSED = new RegExp(String.raw`^([^:\s@/]+):([^:\s@/]+):(${HOST}):(\d{2,5})$`, 'i')
+// An address without credentials. "http://host:port" stays a URL.
+const SOCKS_URI = new RegExp(String.raw`^socks[45]?[ah]?:\/\/${HOST}:\d{2,5}\/?$`, 'i')
 const DATE = /^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/
+const TIME = /^\d{1,2}:\d{2}(?::\d{2})?$/
 const DATE_TIME = /^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$/
 // A time following a labelled date: "过期时间 2026-12-12 20:29:04".
 const TIME_AFTER = /^[ \tT]+(\d{1,2}:\d{2}(?::\d{2})?)(?![\d:])/
@@ -65,80 +84,136 @@ function looksLikeTotp(v: string) {
   if (/^otpauth:\/\//i.test(v)) return true
   const compact = v.replace(/\s/g, '')
   if (compact.length < 16) return false
-  if (!/^[A-Z2-7]+$/.test(compact) && !/^[a-z2-7]+$/.test(compact)) return false
+  // Lower case needs a digit: "correcthorsebatterystaple" is a password, not a key.
+  if (!/^[A-Z2-7]+$/.test(compact) && !(/^[a-z2-7]+$/.test(compact) && /\d/.test(compact))) return false
   return isTotpSecret(compact)
+}
+
+function decode(s: string) {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+interface ProxyShape {
+  host: string
+  username: string
+  password: string
+}
+
+/** A proxy and its login on one line, in the shapes sellers and proxy tools write. */
+function proxyShape(v: string): ProxyShape | null {
+  const scheme = (s: string | undefined) => (s ? `${s.toLowerCase()}://` : '')
+  let m = v.match(PROXY_COMBO)
+  if (m) return { host: `${scheme(m[1])}${m[2]}:${m[3]}`, username: m[4]!, password: m[5]! }
+  m = v.match(PROXY_AT)
+  if (m) {
+    // URI forms percent-encode the credentials (see formatProxy).
+    const d = m[1] ? decode : (s: string) => s
+    return { host: `${scheme(m[1])}${m[4]}:${m[5]}`, username: d(m[2]!), password: d(m[3]!) }
+  }
+  m = v.match(PROXY_AT_REVERSED)
+  if (m) return { host: `${scheme(m[1])}${m[2]}:${m[3]}`, username: m[4]!, password: m[5]! }
+  m = v.match(PROXY_COMBO_REVERSED)
+  if (m) return { host: `${m[3]}:${m[4]}`, username: m[1]!, password: m[2]! }
+  return null
+}
+
+function isHost(v: string) {
+  if (SOCKS_URI.test(v)) return true
+  return HOST_PORT.test(v) && /\d/.test(v) && (v.includes(':') || IPV4_ONLY.test(v))
 }
 
 type Kind = 'email' | 'url' | 'totp' | 'proxy' | 'host' | 'phone' | 'date' | 'plain'
 
 function classify(v: string): Kind {
-  if (PROXY_COMBO.test(v) || PROXY_AT.test(v)) return 'proxy'
+  if (proxyShape(v)) return 'proxy'
   if (EMAIL.test(v)) return 'email'
   if (URL_RE.test(v)) return 'url'
-  if (DATE.test(v)) return 'date'
-  if (HOST_PORT.test(v) && /\d/.test(v) && (v.includes(':') || new RegExp(`^${IPV4}$`).test(v))) return 'host'
+  if (DATE_TIME.test(v)) return 'date'
+  if (isHost(v)) return 'host'
   if (looksLikeTotp(v)) return 'totp'
   if (isPhone(v)) return 'phone'
   return 'plain'
 }
 
+/** One line of a paste: the line as written and the values it splits into. */
+interface Row {
+  line: string
+  tokens: string[]
+}
+
 /** Assigns roles to unlabelled values based on their shape and order. */
-function assignByShape(tokens: string[]): ParsedEntry {
+function assignByShape(rows: Row[]): ParsedEntry {
   const values: ParsedValue[] = []
   const rest: string[] = []
   const has = (role: FieldRole) => values.some((v) => v.role === role)
   const add = (role: FieldRole, value: string) => values.push({ role, value })
 
-  for (const token of tokens) {
-    const v = token.trim()
-    if (!v) continue
-    switch (classify(v)) {
-      case 'email':
-        if (!has('account')) add('account', v)
-        else if (!has('recovery')) add('recovery', v)
-        else rest.push(v)
-        break
-      case 'url':
-        has('url') ? rest.push(v) : add('url', v)
-        break
-      case 'totp':
-        has('totp') ? rest.push(v) : add('totp', v.replace(/\s/g, ''))
-        break
-      case 'proxy': {
-        const combo = v.match(PROXY_COMBO)
-        if (combo) {
-          add('host', `${combo[1]}:${combo[2]}`)
-          add('username', combo[3]!)
-          add('password', combo[4]!)
-        } else {
-          const at = v.match(PROXY_AT)!
-          add('host', `${at[1] ? `${at[1].toLowerCase()}://` : ''}${at[4]}:${at[5]}`)
-          add('username', at[2]!)
-          add('password', at[3]!)
+  for (const row of rows) {
+    const before = values.length
+    const left: string[] = []
+    for (const token of row.tokens) {
+      const v = token.trim()
+      if (!v) continue
+      switch (classify(v)) {
+        case 'email':
+          if (!has('account')) add('account', v)
+          else if (!has('recovery')) add('recovery', v)
+          else left.push(v)
+          break
+        case 'url':
+          has('url') ? left.push(v) : add('url', v)
+          break
+        case 'totp':
+          has('totp') ? left.push(v) : add('totp', v.replace(/\s/g, ''))
+          break
+        case 'proxy': {
+          if (has('host')) {
+            left.push(v)
+            break
+          }
+          const p = proxyShape(v)!
+          add('host', p.host)
+          add('username', p.username)
+          add('password', p.password)
+          break
         }
-        break
-      }
-      case 'host':
-        has('host') ? rest.push(v) : add('host', v)
-        break
-      case 'date':
-        has('expires') ? rest.push(v) : add('expires', v)
-        break
-      case 'phone': {
-        // A bare number right after a login is more likely a password.
-        const slot = plainSlot(has)
-        if (!v.startsWith('+') && slot && slot !== 'account') add(slot, v)
-        else if (!has('phone')) add('phone', v)
-        else rest.push(v)
-        break
-      }
-      default: {
-        const slot = CJK.test(v) ? null : plainSlot(has)
-        slot ? add(slot, v) : rest.push(v)
+        case 'host': {
+          if (has('host')) {
+            left.push(v)
+            break
+          }
+          // "user pass 1.2.3.4:8080": the login in front of a proxy address is its username.
+          const login = values.find((x) => x.role === 'account' && !EMAIL.test(x.value))
+          if (login && !has('username')) login.role = 'username'
+          add('host', v)
+          break
+        }
+        case 'date':
+          has('expires') ? left.push(v) : add('expires', v)
+          break
+        case 'phone': {
+          // A bare number right after a login is more likely a password.
+          const slot = plainSlot(has)
+          if (!v.startsWith('+') && slot && slot !== 'account') add(slot, v)
+          else if (!has('phone')) add('phone', v)
+          else left.push(v)
+          break
+        }
+        default: {
+          const slot = CJK.test(v) ? null : plainSlot(has)
+          slot ? add(slot, v) : left.push(v)
+        }
       }
     }
+    // A line where nothing was recognised is a note; keep it as it was written.
+    if (values.length === before) rest.push(row.line)
+    else if (left.length) rest.push(left.join(' '))
   }
-  return { values, rest: rest.join(' ') }
+  return { values, rest: tidy(rest.join('\n')) }
 }
 
 /**
@@ -197,10 +272,10 @@ for (const [role, aliases] of LABELS) for (const a of aliases) ALIAS_TO_ROLE.set
 
 const ALIASES = [...ALIAS_TO_ROLE.keys()].sort((a, b) => b.length - a.length)
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-// ASCII labels must stand alone ("user" must not match "user1"); CJK labels
-// are usually glued to their neighbours ("密码123").
+// ASCII labels must stand alone: "user" must not match "user1", the "user" of "1.2.3.4:8080:user:pass" or the
+// "secret" of "otpauth://…?secret=…". CJK labels are usually glued to their neighbours ("密码123").
 const aliasPattern = (a: string) =>
-  /^[\x20-\x7e]+$/.test(a) ? `(?<![A-Za-z0-9])${escapeRe(a)}(?![A-Za-z0-9])` : escapeRe(a)
+  /^[\x20-\x7e]+$/.test(a) ? `(?<![A-Za-z0-9:/@_?&-])${escapeRe(a)}(?![A-Za-z0-9])` : escapeRe(a)
 const LABEL_RE = new RegExp(String.raw`(${ALIASES.map(aliasPattern).join('|')})\s*[:：=]?\s*([^\s,，;；、。|]+)?`, 'gi')
 
 /** Values a role must not look like (filters "修改密码" style false positives). */
@@ -213,15 +288,33 @@ function acceptable(role: FieldRole, value: string): boolean {
   return true
 }
 
-function parseLabelled(text: string): ParsedEntry | null {
-  const values: ParsedValue[] = []
-  const consumed: Array<[number, number]> = []
+/** One "label value" in running text. */
+interface LabelHit {
+  alias: string
+  role: FieldRole
+  value: string
+  start: number
+  end: number
+}
+
+/**
+ * The value of a label is on the label's line, or on the next line when the label stands alone ("账号\na@b.com").
+ * "以下是账号：\na@b.com----pw" is a title above a list, not an account.
+ */
+function valueOnLine(text: string, m: RegExpExecArray): boolean {
+  if (!m[0].slice(m[1]!.length).includes('\n')) return true
+  return !text.slice(text.lastIndexOf('\n', m.index - 1) + 1, m.index).trim()
+}
+
+/** Every "label value" in the text whose value fits its label. */
+function labelHits(text: string): LabelHit[] {
+  const hits: LabelHit[] = []
   for (const m of text.matchAll(LABEL_RE)) {
     const alias = m[1]!.toLowerCase()
     const value = m[2]
     const role = ALIAS_TO_ROLE.get(alias)
-    if (!role || !value || ALIAS_TO_ROLE.has(value.toLowerCase())) continue
-    if (values.some((v) => v.role === role) || !acceptable(role, value)) continue
+    if (!role || !value || ALIAS_TO_ROLE.has(value.toLowerCase()) || !acceptable(role, value)) continue
+    if (!valueOnLine(text, m)) continue
     // "一个地区IP使用约7天": a label glued to running text is just a word.
     const gap = m[0].slice(m[1]!.length, m[0].length - value.length)
     if (CJK.test(value) && !/[\s:：=]/.test(gap)) continue
@@ -233,19 +326,60 @@ function parseLabelled(text: string): ParsedEntry | null {
       full = `${value} ${time[1]}`
       end += time[0].length
     }
-    values.push({ role, value: full })
-    consumed.push([m.index, end])
+    hits.push({ alias, role, value: full, start: m.index, end })
   }
-  if (values.length === 0) return null
+  return hits
+}
 
+/** The first value of each role; the text around them is notes. */
+function entryFromHits(text: string, hits: LabelHit[]): ParsedEntry | null {
+  const used = hits.filter((h, i) => hits.findIndex((x) => x.role === h.role) === i)
+  if (used.length === 0) return null
   let rest = ''
   let cursor = 0
-  for (const [start, end] of consumed) {
-    rest += `${text.slice(cursor, start)} `
-    cursor = end
+  for (const h of used) {
+    rest += `${text.slice(cursor, h.start)} `
+    cursor = h.end
   }
   rest += text.slice(cursor)
-  return { values, rest: tidy(rest) }
+  return { values: used.map((h) => ({ role: h.role, value: h.value })), rest: tidy(rest) }
+}
+
+/** Roles that say what a record is about. */
+const IDENTITY = new Set<FieldRole>(['account', 'host', 'username'])
+
+/**
+ * "账号 a 密码 b\n账号 c 密码 d": a record per repeated account (or host) label. Null when it is one record, which
+ * includes "代理 1.2.3.4:8080 … 地址 5.6.7.8:1080" (two labels) and a repeat that would leave a record of one value.
+ */
+function labelledRecords(text: string, hits: LabelHit[]): ParsedEntry[] | null {
+  const anchor = hits.find((h) => IDENTITY.has(h.role))?.alias
+  const starts = hits.filter((h) => h.alias === anchor).map((h) => h.start)
+  if (starts.length < 2) return null
+  const bounds = [0, ...starts.slice(1), text.length]
+  const entries: ParsedEntry[] = []
+  for (let i = 0; i + 1 < bounds.length; i++) {
+    const from = bounds[i]!
+    const to = bounds[i + 1]!
+    const own = hits
+      .filter((h) => h.start >= from && h.start < to)
+      .map((h) => ({ ...h, start: h.start - from, end: h.end - from }))
+    const entry = entryFromHits(text.slice(from, to), own)
+    if (!entry || entry.values.length < 2) return null
+    entries.push(entry)
+  }
+  return entries
+}
+
+function parseLabelledText(input: string): PasteResult {
+  const text = input
+    .split('\n')
+    .map((l) => l.trim().replace(LIST_MARKER, ''))
+    .join('\n')
+  const hits = labelHits(text)
+  const records = labelledRecords(text, hits)
+  if (records) return { mode: 'bulk', entries: records }
+  return { mode: 'single', entries: [entryFromHits(text, hits) ?? { values: [], rest: text }] }
 }
 
 function tidy(s: string) {
@@ -352,11 +486,13 @@ const BRACKETED = /^[【[]([^】\]]{1,24})[】\]]\s*[:：]?\s*(.+)$/
 const SECTION = /^(?:\[[^\]]+\]|【[^】]+】)$/
 // Two labelled values on one line ("账号: a@b.com 密码: x") are labelled text, not one pair.
 const INLINE_LABEL_RE = new RegExp(String.raw`(?:^|\s)(?:${ALIASES.map(escapeRe).join('|')})\s*[:：]`, 'i')
+/** "1. ", "2、", "(3)", "- ", "• " in front of a line. "1.2.3.4" is not one: the marker needs a space after it. */
+const LIST_MARKER = /^(?:[-*+•·]\s+|\d{1,4}[.)]\s+|\d{1,4}、\s*|[(（]\d{1,4}[)）]\s*|[①-⑳]\s*)/
 
 /** List bullets, Markdown bold and shell `export` around a key. */
 function cleanLine(line: string) {
   return line
-    .replace(/^(?:[-*+•·]\s+|\d{1,2}(?:[.)]\s+|、\s*))/, '')
+    .replace(LIST_MARKER, '')
     .replace(/^export\s+(?=\w+=)/, '')
     .replace(/^\*\*([^*]+)\*\*/, '$1')
     .trim()
@@ -442,19 +578,40 @@ function pairsToValues(pairs: Pair[]): ParsedValue[] {
   })
 }
 
+/** Whether a pair's label names what its record is about ("账号", "IP", "用户名"). */
+function isIdentity(p: Pair): boolean {
+  if (!p.known) return false
+  return (KNOWN_LABELS.get(norm(p.key)) ?? []).some((m) => m.role && IDENTITY.has(m.role) && fitsRole(m.role, p.value))
+}
+
+/**
+ * A pair starts the next record when its label already appeared in this one as the first label or as an
+ * account / host label. Only the same label counts: "账号: alice … 邮箱: a@gmail.com" is one website login.
+ */
+function startsRecord(pairs: Pair[], p: Pair): boolean {
+  const label = norm(p.label)
+  return pairs.some((q, i) => norm(q.label) === label && (i === 0 || isIdentity(q)))
+}
+
 /**
  * Text made of key-value lines, which is what "copy card" writes and what most notes look like. Unknown keys
- * become fields of their own. Lines that are not pairs go to notes, or continue a multi-line value.
+ * become fields of their own. Lines that are not pairs go to notes, or continue a multi-line value. A label that
+ * comes back starts the next record, so "账号：…\n密码：…\n\n账号：…" is several entries.
  *
  * "alice:secret1" lines alone are login pairs (bulk), not keys, so this needs evidence first: a known label, a
  * clear separator ("Key: v", "k=v", "键：v"), or forms mixed within one paragraph ("a:a1" next to "c c1").
  */
-function parseKeyValues(text: string): ParsedEntry | null {
+function parseKeyValues(text: string): ParsedEntry[] | null {
   const lines: Array<{ line: string; para: number; pair: Pair | null; inline: boolean }> = []
+  let sections = false
   text.split(/\n[ \t]*\n/).forEach((paragraph, para) => {
     for (const raw of paragraph.split('\n')) {
       const trimmed = raw.trim()
-      if (!trimmed || SECTION.test(trimmed)) continue
+      if (!trimmed) continue
+      if (SECTION.test(trimmed)) {
+        sections = true
+        continue
+      }
       const parts = expandLine(trimmed)
       for (const line of parts) lines.push({ line, para, pair: splitPair(line), inline: parts.length > 1 })
     }
@@ -478,23 +635,33 @@ function parseKeyValues(text: string): ParsedEntry | null {
   const count = lines.filter((l) => l.pair).length
   if (count * 2 < lines.length && count < 3) return null
 
-  const pairs: Pair[] = []
-  const rest: string[] = []
-  let last: Pair | undefined
-  for (const l of lines) {
-    if (l.pair) {
-      last = l.pair.value ? l.pair : undefined
-      if (last) pairs.push(last)
-      continue
+  const group = (split: boolean): ParsedEntry[] => {
+    const records: Array<{ pairs: Pair[]; rest: string[] }> = [{ pairs: [], rest: [] }]
+    let last: Pair | undefined
+    for (const l of lines) {
+      const record = records.at(-1)!
+      // A key without a value ("您的账号信息如下：") is a line of notes.
+      if (l.pair?.value) {
+        // A copy, because a multi-line value grows below and this runs twice.
+        last = { ...l.pair }
+        if (split && startsRecord(record.pairs, last)) records.push({ pairs: [last], rest: [] })
+        else record.pairs.push(last)
+        continue
+      }
+      // "copy card" writes a multi-line value as is, so its later lines carry no key.
+      if (last && meaningFor(last.key, last.value, new Set()).type === 'multiline') last.value += `\n${l.line}`
+      else {
+        record.rest.push(l.line)
+        last = undefined
+      }
     }
-    // "copy card" writes a multi-line value as is, so its later lines carry no key.
-    if (last && meaningFor(last.key, last.value, new Set()).type === 'multiline') last.value += `\n${l.line}`
-    else {
-      rest.push(l.line)
-      last = undefined
-    }
+    return records.map((r) => ({ values: pairsToValues(r.pairs), rest: tidy(r.rest.join('\n')) }))
   }
-  return { values: pairsToValues(pairs), rest: tidy(rest.join('\n')) }
+  // "Copy all" marks each card with "[Title]"; that is one item, whatever repeats in it. A record of one value is
+  // more likely a second value of the record before it.
+  const records = sections ? [] : group(true)
+  if (records.length > 1 && records.every((r) => r.values.length >= 2)) return records
+  return group(false)
 }
 
 // --- JSON --------------------------------------------------------------------
@@ -536,28 +703,328 @@ function parseJson(text: string): PasteResult | null {
   return null
 }
 
+// --- delimited lines ---------------------------------------------------------
+
+/** Cuts a line into cells. Empty cells stay, so a table row keeps its columns. */
+interface Splitter {
+  split: (line: string) => string[]
+}
+
+const byPattern = (re: RegExp): Splitter => ({ split: (line) => line.split(re).map((c) => c.trim()) })
+
+/** CSV-style cells: in `"p,w",x` the first comma is part of the value. */
+function quotedCells(line: string, separators: string): string[] {
+  const cells: string[] = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!
+    if (quoted) {
+      if (ch !== '"') cell += ch
+      else if (line[i + 1] === '"') {
+        cell += '"'
+        i++
+      } else quoted = false
+    } else if (ch === '"' && !cell.trim()) {
+      quoted = true
+      cell = ''
+    } else if (separators.includes(ch)) {
+      cells.push(cell.trim())
+      cell = ''
+    } else cell += ch
+  }
+  cells.push(cell.trim())
+  return cells
+}
+
+const quotedOr = (separators: string, re: RegExp): Splitter => ({
+  split: (line) => (line.includes('"') ? quotedCells(line, separators) : byPattern(re).split(line)),
+})
+
+// Split on colons, but "1.2.3.4:8080" stays one value: "a@b.com:pw:1.2.3.4:8080" is three.
+const COLONS: Splitter = {
+  split: (line) => {
+    const parts = line.split(/[:：]/)
+    const cells: string[] = []
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!.trim()
+      const next = parts[i + 1]?.trim() ?? ''
+      if (PORT.test(next) && (IPV4_ONLY.test(part) || DOMAIN_ONLY.test(part))) {
+        cells.push(`${part}:${next}`)
+        i++
+      } else cells.push(part)
+    }
+    return cells
+  },
+}
+
+// "a@b.com/pw/r@c.com", "a@b.com-pw": an address can't go on past its TLD, so the next character is a delimiter.
+const EMAIL_GLUED = /^([^\s@]+@[^\s@]+?\.\p{L}{2,})([/\\#-])(?=\S)(.*)$/u
+
+// A dash splits once, since passwords often have dashes; a slash splits the rest too.
+const AFTER_EMAIL: Splitter = {
+  split: (line) => {
+    const m = line.match(EMAIL_GLUED)
+    if (!m || !EMAIL.test(m[1]!)) return [line]
+    return [m[1]!, ...(m[2] === '/' || m[2] === '\\' ? m[3]!.split(m[2]) : [m[3]!])].map((c) => c.trim())
+  },
+}
+
+/** What a line can be as a whole, spaces and colons included ("JBSW Y3DP …", "2026-12-12 20:29:04"). */
+const WHOLE = new Set<Kind>(['email', 'url', 'proxy', 'host', 'date', 'totp'])
+
+/** The delimiters a line may use, strongest first. */
+function splitters(line: string): Splitter[] {
+  const out: Splitter[] = []
+  if (line.includes('\t')) out.push(quotedOr('\t', /[ \t]*\t[ \t]*/))
+  // The longest run of dashes is the delimiter, so "pass--1" survives in "a@b.com----pass--1".
+  const dashes = line.match(/-{2,}/g)
+  if (dashes) out.push(byPattern(new RegExp(String.raw`\s*-{${Math.max(...dashes.map((d) => d.length))},}\s*`)))
+  if (/[—–]{2,}/.test(line)) out.push(byPattern(/\s*[—–]{2,}\s*/))
+  if (/[|｜丨]/.test(line)) out.push(byPattern(/\s*[|｜丨]\s*/))
+  if (/[;；]/.test(line)) out.push(quotedOr(';；', /\s*[;；]\s*/))
+  if (/[,，]/.test(line)) out.push(quotedOr(',，', /\s*[,，]\s*/))
+  if (/\s\/\s/.test(line)) out.push(byPattern(/\s+\/\s+/))
+  const kind = classify(line)
+  if (WHOLE.has(kind) || (kind === 'phone' && line.startsWith('+'))) return out
+  if (EMAIL_GLUED.test(line)) out.push(AFTER_EMAIL)
+  if (/[:：]/.test(line) && !/\s/.test(line) && !line.includes('://')) out.push(COLONS)
+  if (/\s/.test(line)) out.push(byPattern(/\s+/))
+  return out
+}
+
+/** The delimiter of a line: the strongest one that cuts it into two values or more. */
+function splitterFor(line: string): Splitter | null {
+  return splitters(line).find((s) => s.split(line).filter(Boolean).length >= 2) ?? null
+}
+
+const KEY_GROUP = /^(?:[A-Z2-7]{4}|[a-z2-7]{4})$/
+
+/**
+ * Puts back values a delimiter cut apart: a port in a column of its own ("1.2.3.4 8080"), a date and its time,
+ * a 2FA key written in groups ("JBSW Y3DP EHPK 3PXP") and a phone number with spaces ("+1 415 555 0100").
+ */
+function rejoin(tokens: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!
+    const next = tokens[i + 1] ?? ''
+    // A domain followed by a number is only an address in a "host port user pass" row; "bob.smith 1234" is a login.
+    if (
+      PORT.test(next) &&
+      Number(next) <= 65535 &&
+      (IPV4_ONLY.test(t) || (DOMAIN_ONLY.test(t) && tokens.length - i >= 4))
+    ) {
+      out.push(`${t}:${next}`)
+      i++
+      continue
+    }
+    if (DATE.test(t) && TIME.test(next)) {
+      out.push(`${t} ${next}`)
+      i++
+      continue
+    }
+    let n = 0
+    while (KEY_GROUP.test(tokens[i + n] ?? '')) n++
+    if (n >= 4 && /^[A-Za-z2-7]{1,3}$/.test(tokens[i + n] ?? '')) n++
+    if (n >= 4 && looksLikeTotp(tokens.slice(i, i + n).join(''))) {
+      out.push(tokens.slice(i, i + n).join(''))
+      i += n - 1
+      continue
+    }
+    if (/^\+\d{1,4}$/.test(t)) {
+      let phone = t
+      let j = i + 1
+      while (/^[\d()-]{2,}$/.test(tokens[j] ?? '') && `${phone}${tokens[j]}`.replace(/\D/g, '').length <= 15) {
+        phone += ` ${tokens[j]}`
+        j++
+      }
+      if (j > i + 1 && isPhone(phone)) {
+        out.push(phone)
+        i = j - 1
+        continue
+      }
+    }
+    out.push(t)
+  }
+  return out
+}
+
+function tokensOf(line: string): string[] {
+  return rejoin(splitterFor(line)?.split(line).filter(Boolean) ?? [line])
+}
+
+// --- tables ------------------------------------------------------------------
+
+// "格式：账号----密码----辅助邮箱", "账号格式: …", "Format: …" in front of a header row.
+const HEADER_PREFIX = /^[^\s:：]{0,8}(?:格式|format)\s*[:：]\s*/i
+// The "| --- | :---: |" line under a Markdown header.
+const TABLE_RULE = /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$/
+// A column of row numbers.
+const ROW_NUMBER_LABEL = /^(?:#|no\.?|序号|编号)$/i
+
+/** "| a | b |" → "a | b". */
+const unpipe = (line: string) => (line.length > 1 && /^\|.*\|$/.test(line) ? line.slice(1, -1).trim() : line)
+
+function isHeaderCell(cell: string): boolean {
+  if (ROW_NUMBER_LABEL.test(cell)) return true
+  return (
+    cell.length <= 24 &&
+    cell.split(/\s+/).length <= 3 &&
+    /\p{L}/u.test(cell) &&
+    !/[@/\\:：=]/.test(cell) &&
+    classify(cell) === 'plain'
+  )
+}
+
+/** A header row: every cell a name, and most of them names AicialNote knows ("邮箱", "password", "2FA"). */
+function isHeader(cells: string[]): boolean {
+  const named = cells.filter((c) => !ROW_NUMBER_LABEL.test(c))
+  if (named.length < 2 || !cells.every((c) => c && isHeaderCell(c))) return false
+  const known = named.filter((c) => KNOWN_LABELS.has(norm(c))).length
+  return known >= Math.max(2, Math.ceil(named.length / 2))
+}
+
+/** A row under a header: each cell is the value of its column. */
+function tableRow(labels: string[], cells: string[]): ParsedEntry {
+  const pairs: Pair[] = []
+  const rest: string[] = []
+  cells.forEach((value, i) => {
+    const label = labels[i]
+    if (!value || (label && ROW_NUMBER_LABEL.test(label))) return
+    if (!label) rest.push(value)
+    else pairs.push({ label, value, key: label, known: KNOWN_LABELS.has(norm(label)), spaced: false, strong: true })
+  })
+  return { values: pairsToValues(pairs), rest: rest.join(' ') }
+}
+
+/**
+ * Rows under a header row: CSV, TSV, a Markdown table, "邮箱----密码----2FA". The header decides what each column
+ * is, so a numeric password or a username that looks like a host lands in the right field. The header may follow
+ * a title line or two, which go to the first entry's notes.
+ */
+function parseTable(text: string): PasteResult | null {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !TABLE_RULE.test(l))
+    .map(unpipe)
+  for (let h = 0; h < Math.min(3, lines.length - 1); h++) {
+    const head = lines[h]!.replace(HEADER_PREFIX, '')
+    const splitter = splitterFor(head)
+    const labels = splitter?.split(head)
+    if (!splitter || !labels || !isHeader(labels)) continue
+    const entries: ParsedEntry[] = []
+    const notes = lines.slice(0, h)
+    for (const raw of lines.slice(h + 1)) {
+      const line = raw.replace(LIST_MARKER, '')
+      let cells = splitter.split(line)
+      if (cells.filter(Boolean).length < 2) cells = splitterFor(line)?.split(line) ?? []
+      if (cells.filter(Boolean).length >= 2) entries.push(tableRow(labels, cells))
+      else {
+        const last = entries.at(-1)
+        if (last) last.rest = tidy(`${last.rest}\n${line}`)
+        else notes.push(line)
+      }
+    }
+    if (entries.length === 0) return null
+    if (notes.length) entries[0]!.rest = tidy([...notes, entries[0]!.rest].join('\n'))
+    return { mode: entries.length > 1 ? 'bulk' : 'single', entries }
+  }
+  return null
+}
+
+// --- unlabelled lines --------------------------------------------------------
+
+// "1 a@b.com …", "1----a@b.com----…", "1\ta@b.com\t…": a row number, but only when every line has the next one.
+const ROW_NUMBER = /^(\d{1,5})(?:[ \t]+|[ \t]*(?:-{2,}|[|｜,，;；])[ \t]*)(?=\S)/
+
+function dropRowNumbers(lines: string[]): string[] {
+  const m = lines.map((l) => l.match(ROW_NUMBER))
+  const counted = lines.length > 1 && m.every((x, i) => x && (i === 0 || Number(x[1]) === Number(m[i - 1]![1]) + 1))
+  return counted ? lines.map((l, i) => l.slice(m[i]![0].length)) : lines
+}
+
+interface Line extends Row {
+  /** Index of the paragraph (blank-line separated block) the line is in. */
+  para: number
+}
+
+function rowsOf(text: string): Line[] {
+  const lines: Array<{ line: string; para: number }> = []
+  text.split(/\n[ \t]*\n/).forEach((paragraph, para) => {
+    for (const raw of paragraph.split('\n')) {
+      const line = raw.trim().replace(LIST_MARKER, '').trim()
+      if (line) lines.push({ line, para })
+    }
+  })
+  const numbered = dropRowNumbers(lines.map((l) => l.line))
+  return lines.map((l, i) => ({ line: numbered[i]!, para: l.para, tokens: tokensOf(numbered[i]!) }))
+}
+
+/** A line that stands on its own as a record: several values, or a proxy with its login. */
+const isRecordRow = (r: Row) => r.tokens.length >= 2 || (r.tokens.length === 1 && classify(r.tokens[0]!) === 'proxy')
+const isHostRow = (r: Row) => r.tokens.length === 1 && classify(r.tokens[0]!) === 'host'
+const isEmailRow = (r: Row) => r.tokens.length === 1 && classify(r.tokens[0]!) === 'email'
+
+/** What a record starting with this line is about: an e-mail account or an address. */
+function anchorOf(r: Row): 'email' | 'host' | null {
+  const kind = classify(r.tokens[0]!)
+  if (kind === 'email') return 'email'
+  if (kind === 'host' || kind === 'proxy') return 'host'
+  return null
+}
+
+/**
+ * Records written over several lines: blocks separated by blank lines ("a@b.com\npw\n\nc@d.com\npw"), or lines that
+ * each start a record of the same kind ("a@b.com----pw\nKEY\nc@d.com----pw\nKEY"). A lone e-mail line doesn't start
+ * one, since it may be the recovery address. Null when the text is one record.
+ */
+function recordBlocks(rows: Line[]): ParsedEntry[] | null {
+  const groups: Line[][] = []
+  for (const r of rows) {
+    const group = groups.at(-1)
+    const anchor = group ? anchorOf(group[0]!) : null
+    const own = anchorOf(r)
+    const starts =
+      !group ||
+      r.para !== group.at(-1)!.para ||
+      (own !== null && (anchor === null || own === anchor) && (isRecordRow(r) || own === 'host'))
+    if (starts) groups.push([r])
+    else group.push(r)
+  }
+  // A block that doesn't start with an e-mail or an address belongs to the record before it; at the top it is a title.
+  const records: Line[][] = []
+  const preamble: string[] = []
+  for (const g of groups) {
+    if (anchorOf(g[0]!)) records.push(g)
+    else if (records.length) records.at(-1)!.push(...g)
+    else preamble.push(...g.map((r) => r.line))
+  }
+  if (records.length < 2 || new Set(records.map((g) => anchorOf(g[0]!))).size > 1) return null
+  const entries = records.map(assignByShape)
+  if (entries.some((e) => e.values.length < 2 && !e.values.some((v) => v.role === 'host'))) return null
+  if (preamble.length) entries[0]!.rest = tidy([...preamble, entries[0]!.rest].join('\n'))
+  return entries
+}
+
+function parseUnlabelled(text: string): PasteResult {
+  const rows = rowsOf(text)
+  const bulk = (entries: ParsedEntry[]): PasteResult => ({ mode: 'bulk', entries })
+  const each = () => bulk(rows.map((r) => assignByShape([r])))
+  if (rows.length > 1 && (rows.every(isRecordRow) || rows.every(isHostRow))) return each()
+  // Three e-mails or more, one per line, are accounts; two may be an account and its recovery address.
+  if (rows.length > 2 && rows.every(isEmailRow)) return each()
+  const blocks = recordBlocks(rows)
+  if (blocks) return bulk(blocks)
+  return { mode: 'single', entries: [assignByShape(rows)] }
+}
+
 // --- entry point -------------------------------------------------------------
 
-const DELIMITERS = [/\s*-{3,}\s*/, /\t/, /\s*\|\s*/, /\s*,\s*/, /\s+/]
-
-/** Splits one line on the strongest delimiter it contains. */
-function splitLine(line: string): string[] {
-  for (const d of DELIMITERS) {
-    const parts = line.split(d).filter(Boolean)
-    if (parts.length >= 2) return parts
-  }
-  return [line]
-}
-
-/** A line that stands on its own as a record: several values, or a proxy URI. */
-function isRecordLine(tokens: string[]) {
-  return tokens.length >= 2 || (tokens.length === 1 && classify(tokens[0]!) === 'proxy')
-}
-
 function hasLabels(text: string): boolean {
-  LABEL_RE.lastIndex = 0
   for (const m of text.matchAll(LABEL_RE)) {
-    if (!m[2]) continue
+    if (!m[2] || !valueOnLine(text, m)) continue
     // English words are only labels when followed by a separator ("Email: …").
     if (CJK.test(m[1]!) || /^\s*[:：=]/.test(m[0].slice(m[1]!.length))) return true
   }
@@ -565,36 +1032,23 @@ function hasLabels(text: string): boolean {
 }
 
 export function parsePaste(input: string): PasteResult {
-  let text = input.replace(/\r\n?/g, '\n').trim()
-  if (!text) return { mode: 'single', entries: [] }
+  const original = input.replace(/\r\n?/g, '\n').trim()
+  if (!original) return { mode: 'single', entries: [] }
 
-  const json = parseJson(text)
+  const json = parseJson(original)
   if (json) return json
 
+  const table = parseTable(original)
+  if (table) return table
+
   // "Copy all" on an item writes its name, a blank line, then "[Card title]" and the fields.
-  const head = text.match(/^([^\n[]+)\n[ \t]*\n(?=\[[^\]\n]+\]\n)/)
+  const head = original.match(/^([^\n[]+)\n[ \t]*\n(?=\[[^\]\n]+\]\n)/)
   const name = head?.[1]?.trim()
-  if (head) text = text.slice(head[0].length)
+  const records = parseKeyValues(head ? original.slice(head[0].length) : original)
+  if (records && records.length > 1) return { mode: 'bulk', entries: records }
+  if (records) return { mode: 'single', entries: [name ? { ...records[0]!, name } : records[0]!] }
 
-  const pairs = parseKeyValues(text)
-  if (pairs) return { mode: 'single', entries: [name ? { ...pairs, name } : pairs] }
-  if (head) text = input.replace(/\r\n?/g, '\n').trim()
-
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-
-  if (!hasLabels(text)) {
-    const rows = lines.map(splitLine)
-    if (rows.length > 1 && rows.every(isRecordLine)) {
-      return { mode: 'bulk', entries: rows.map(assignByShape) }
-    }
-    const tokens = rows.length === 1 ? rows[0]! : text.split(/\s+/)
-    return { mode: 'single', entries: [assignByShape(tokens)] }
-  }
-
-  return { mode: 'single', entries: [parseLabelled(text) ?? { values: [], rest: text }] }
+  return hasLabels(original) ? parseLabelledText(original) : parseUnlabelled(original)
 }
 
 // --- mapping onto a card -----------------------------------------------------

@@ -168,6 +168,26 @@ async function openSection(page, name) {
   await page.getByRole('row').getByText('Linda Russo', { exact: true }).click()
   await page.waitForTimeout(500)
   await shot(page, '10-detail-dark.png')
+  // Ctrl+V of a seller's list on an ID: several records become IDs of their own.
+  await page.evaluate(() => {
+    const data = new DataTransfer()
+    data.setData(
+      'text/plain',
+      [
+        'amy.demo01@gmail.com----Orbit!Ab12cd----JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PX',
+        '',
+        'ben.demo02@gmail.com | benpass22 | mfrggzdfmztwq2lknnwg23tpobyxe5lw',
+        'cat.demo03@gmail.com----Orbit!xY77zz----cat.rec@outlook.com----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+        '1.2.3.4:8080:pxuser:pxpass',
+      ].join('\n'),
+    )
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await page.locator('[data-paste-row]').first().waitFor()
+  await page.waitForTimeout(300)
+  await shot(page, '29-paste-bulk-dark.png')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
   await openSection(page, '团队与网络')
   await shot(page, '16-notes-dark.png')
   await openSection(page, '订阅与续费')

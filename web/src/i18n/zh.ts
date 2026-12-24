@@ -200,6 +200,7 @@ export const zh = {
   'paste.cancel': '取消',
   'paste.created': '已创建 {n} 个 ID',
   'paste.noValues': '没有识别出字段，内容将全部写入备注',
+  'paste.fields': '识别字段',
 
   'role.account': '账号',
   'role.username': '用户名',

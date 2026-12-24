@@ -7,6 +7,7 @@ import {
   orderAtEnd,
   orderBetween,
   type ParsedEntry,
+  type ParsedValue,
   parsePaste,
   pick,
   TEMPLATES,
@@ -14,7 +15,7 @@ import {
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, FileText } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNoteTree, useVault } from '../data/vault'
+import { useItem, useNoteTree, useVault } from '../data/vault'
 import { useI18n } from '../i18n'
 import { useHotkey } from '../lib/hotkeys'
 import { cn, modKey } from '../lib/utils'
@@ -53,9 +54,13 @@ function PasteDialogBody(props: {
   const [name, setName] = useState<string | null>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
 
+  const target = useItem(props.targetItemId ?? '')
+
   const result = useMemo(() => parsePaste(text), [text])
   const single = result.mode === 'single' ? result.entries[0] : undefined
-  const isBulk = result.mode === 'bulk' && !props.targetItemId
+  const isBulk = result.mode === 'bulk'
+  // Several records are not one card: pasted on an ID, they become IDs of their own, filed next to it.
+  const asCard = Boolean(props.targetItemId) && !isBulk
   const entries = isBulk ? result.entries : single ? [single] : []
   const templateFor = (e: ParsedEntry) => template ?? guessTemplate(e)
 
@@ -77,7 +82,7 @@ function PasteDialogBody(props: {
 
   const submit = async () => {
     if (!canSubmit) return
-    if (props.targetItemId && single) {
+    if (asCard && props.targetItemId && single) {
       const card = entryToCard(single, templateFor(single), locale)
       await actions.updateItem(props.targetItemId, (d) => {
         if (card.fields.length) d.cards.push(card)
@@ -87,7 +92,7 @@ function PasteDialogBody(props: {
       return
     }
     // Pasting into an account list files every new item there, in paste order.
-    const listId = props.targetListId
+    const listId = props.targetListId ?? (props.targetItemId ? target?.location?.parentId : undefined)
     let order = listId && tree ? orderAtEnd(tree, listId) : null
     const builders = entries.map((entry) => (item: Item) => {
       const card = entryToCard(entry, templateFor(entry), locale)
@@ -112,8 +117,8 @@ function PasteDialogBody(props: {
 
   useHotkey('mod+enter', () => void submit())
 
-  const title = props.targetItemId ? t('paste.titleCard') : t('paste.title')
-  const submitLabel = props.targetItemId
+  const title = asCard ? t('paste.titleCard') : t('paste.title')
+  const submitLabel = asCard
     ? t('paste.addCard')
     : isBulk
       ? t('paste.createN', { n: entries.length })
@@ -174,7 +179,7 @@ function PasteDialogBody(props: {
             <BulkPreview entries={entries} templateFor={templateFor} />
           ) : (
             <div className="flex flex-col gap-3">
-              {!props.targetItemId && (
+              {!asCard && (
                 <label className="flex flex-col gap-1">
                   <span className="text-xs text-fg-3">{t('paste.name')}</span>
                   <input
@@ -266,9 +271,10 @@ function CardPreview({ card }: { card: Card }) {
   )
 }
 
+/** One row per ID to create: what it is named by, and the names of the other fields recognised, so a misread shows. */
 function BulkPreview(props: { entries: ParsedEntry[]; templateFor: (e: ParsedEntry) => string }) {
   const { t } = useI18n()
-  const get = (e: ParsedEntry, role: string) => e.values.find((v) => v.role === role)?.value ?? ''
+  const fieldName = (v: ParsedValue) => (v.role ? t(`role.${v.role}`) : (v.label ?? ''))
   return (
     <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-line bg-surface">
       <table className="w-full table-fixed text-sm">
@@ -276,30 +282,31 @@ function BulkPreview(props: { entries: ParsedEntry[]; templateFor: (e: ParsedEnt
           <tr className="border-b border-line">
             <th className="w-9 py-1.5 pl-3 font-normal">#</th>
             <th className="py-1.5 font-normal">{t('role.account')}</th>
-            <th className="w-[92px] py-1.5 font-normal">{t('role.password')}</th>
-            <th className="w-12 py-1.5 pr-3 text-right font-normal">+</th>
+            <th className="w-[42%] py-1.5 pr-3 font-normal">{t('paste.fields')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
           {props.entries.map((e, i) => {
-            const account = get(e, 'account') || get(e, 'host') || get(e, 'username')
-            const extra =
-              e.values.length -
-              [get(e, 'account') || get(e, 'host') || get(e, 'username'), get(e, 'password')].filter(Boolean).length
+            const main = (['account', 'host', 'username'] as const)
+              .map((role) => e.values.find((v) => v.role === role))
+              .find(Boolean)
+            const others = e.values.filter((v) => v !== main).map(fieldName)
+            const fields = [...others, ...(e.rest ? [t('detail.notes')] : [])].filter(Boolean).join(' · ')
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: preview rows have no identity
-              <tr key={i}>
+              <tr key={i} data-paste-row>
                 <td className="py-1.5 pl-3 text-xs text-fg-3 tnum">{i + 1}</td>
                 <td className="py-1.5">
                   <span className="flex min-w-0 items-center gap-2">
                     <TemplateIcon template={props.templateFor(e)} size="sm" />
-                    <span className={cn('truncate font-mono text-[12.5px]', !account && 'text-fg-3')}>
-                      {account || '—'}
+                    <span className={cn('truncate font-mono text-[12.5px]', !main && 'text-fg-3')}>
+                      {main?.value || '—'}
                     </span>
                   </span>
                 </td>
-                <td className="py-1.5 font-mono text-[12.5px] text-fg-2">{get(e, 'password') ? '••••••' : '—'}</td>
-                <td className="py-1.5 pr-3 text-right text-xs text-fg-3 tnum">{extra > 0 ? `+${extra}` : ''}</td>
+                <td className="truncate py-1.5 pr-3 text-xs text-fg-2" title={fields}>
+                  {fields || '—'}
+                </td>
               </tr>
             )
           })}

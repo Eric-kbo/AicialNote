@@ -149,13 +149,31 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
 
 **Smart paste (`packages/core/src/paste.ts`, see the tests for examples)**
 
-- ASCII labels need word boundaries; otherwise `user` matches inside `user1` in `1.2.3.4:8080:user1:pass`.
+- Order in `parsePaste`: JSON → header-row table → key-value lines → labelled text → unlabelled lines.
+- The e-mail regex needs a letter TLD. A looser one read `a@gmail.com----pw` and `a@gmail.com:pw` as one address.
+- ASCII labels need word boundaries; otherwise `user` matches inside `user1` in `1.2.3.4:8080:user1:pass`. They
+  also must not follow `:/@_?&-`, so the `user` of `…:8080:user:pass` and the `secret` of `otpauth://…?secret=` are
+  values. A label's value may sit on the next line only when the label stands alone there; `以下是账号：` above a
+  list is a title.
+- A line's delimiter is the strongest present: tab, the **longest** dash run (`pass--1` survives inside `----`),
+  `——`, `|｜丨`, `;；`, `,，` (CSV quotes respected), `/`, an e-mail glued by `/` or `-`, colon (only without
+  spaces, URLs, proxies or hosts), whitespace. `rejoin` puts back what a delimiter cut: an IP and its port column,
+  a date and its time, a 2FA key in groups, a spaced phone number.
+- A header row (all cells names, at least two known labels, maybe after `格式：`, in the first three lines) maps
+  the columns of the rows below it, so CSV, TSV and Markdown tables work and the header beats the value's shape.
+- Records over several lines: in key-value text, a record's first label (or an account/host label) coming again
+  starts the next record; never when `[Section]` lines are present ("copy all" of one item), and only if every
+  record keeps 2+ values. Unlabelled text splits at blank lines and at lines that start with an e-mail or host of
+  the same kind as the record's; a lone e-mail line never starts one (it may be the recovery address).
+- Lower-case 2FA keys need a digit, so `correcthorsebatterystaple` stays a password.
+- Ctrl+V of several records on an ID creates IDs (filed in the ID's list), not one card.
 - English words count as labels only when a separator follows (`Email: …`). CJK labels can be glued to the value
   (`密码123`).
 - A CJK label glued to running text is not a label. Example: `一个地区IP使用约7天` must not become region=`IP使用约7天`.
 - Classify proxy shapes **before** emails, because `user:pass@host:port` contains an `@`.
-- Bulk mode applies only when every line is a record on its own (2+ tokens, or a proxy URI). Values spread over
-  several lines are treated as one entry.
+- Line bulk applies when every line is a record on its own (2+ tokens, or a proxy with its login), or every line
+  is a bare host, or 3+ lines are each one e-mail. Otherwise one-value-per-line text is one entry, unless blank
+  lines or record lines split it as above.
 - Key-value text (`parseKeyValues`) runs before the old paths and needs evidence: a known label, a clear separator
   (`Key: v`, `k=v`, `键：v`, `【键】v`), several pairs on one line, or `a:a1` and `c c1` mixed in one paragraph.
   Without it, `alice:secret1` / `alice secret1` lines stay bulk login pairs. Unknown keys become fields under their

@@ -291,6 +291,374 @@ describe('parsePaste', () => {
   })
 })
 
+describe('parsePaste: bulk lists and common formats', () => {
+  /** Mode and one role → value map per entry (label for values without a role). */
+  const table = (text: string) => {
+    const r = parsePaste(text)
+    return {
+      mode: r.mode,
+      rows: r.entries.map((e) => Object.fromEntries(e.values.map((v) => [v.role ?? v.label, v.value]))),
+    }
+  }
+  const login = (n: number) => ({ account: `a${n}@gmail.com`, password: `pw${n}`, recovery: `r${n}@outlook.com` })
+
+  it('reads a seller list with mixed delimiters and blank lines between rows', () => {
+    const text = [
+      'amy.demo01@gmail.com----Orbit!Ab12cd----JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PX',
+      '',
+      'ben.demo02@gmail.com | benpass22 | mfrggzdfmztwq2lknnwg23tpobyxe5lw',
+      'cat.demo03@gmail.com----Orbit!xY77zz----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+      '',
+      '',
+      'dan.demo04@gmail.com----Orbit!qq99Rt----KRSXG5BAMVZXI4TJNZTSA2LUEBZW64DJ',
+    ].join('\n')
+    expect(table(text)).toEqual({
+      mode: 'bulk',
+      rows: [
+        { account: 'amy.demo01@gmail.com', password: 'Orbit!Ab12cd', totp: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PX' },
+        { account: 'ben.demo02@gmail.com', password: 'benpass22', totp: 'mfrggzdfmztwq2lknnwg23tpobyxe5lw' },
+        { account: 'cat.demo03@gmail.com', password: 'Orbit!xY77zz', totp: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' },
+        { account: 'dan.demo04@gmail.com', password: 'Orbit!qq99Rt', totp: 'KRSXG5BAMVZXI4TJNZTSA2LUEBZW64DJ' },
+      ],
+    })
+  })
+
+  it.each([
+    ['----', '----'],
+    ['--', '--'],
+    ['——', '——'],
+    ['|', '|'],
+    [' | ', ' | '],
+    ['｜', '｜'],
+    ['tab', '\t'],
+    [';', ';'],
+    ['；', '；'],
+    [',', ','],
+    ['，', '，'],
+    [' / ', ' / '],
+    [':', ':'],
+    ['：', '：'],
+    ['space', ' '],
+    ['spaces', '   '],
+  ])('splits bulk lines on %s', (_, d) => {
+    const line = (n: number) => [`a${n}@gmail.com`, `pw${n}`, `r${n}@outlook.com`].join(d)
+    expect(table(`${line(1)}\n${line(2)}`)).toEqual({ mode: 'bulk', rows: [login(1), login(2)] })
+  })
+
+  it('splits after an e-mail glued to the next value by "/" or "-"', () => {
+    expect(table('a1@gmail.com/pw1/r1@outlook.com\na2@gmail.com/pw2/r2@outlook.com')).toEqual({
+      mode: 'bulk',
+      rows: [login(1), login(2)],
+    })
+    // a dash splits once: the password may have dashes of its own
+    expect(table('a1@my-site.com-pass-1\na2@my-site.com-pass-2').rows).toEqual([
+      { account: 'a1@my-site.com', password: 'pass-1' },
+      { account: 'a2@my-site.com', password: 'pass-2' },
+    ])
+  })
+
+  it('keeps a longer dash run as the delimiter when a password has dashes', () => {
+    expect(table('a1@gmail.com----pass--1\na2@gmail.com----pass--2').rows).toEqual([
+      { account: 'a1@gmail.com', password: 'pass--1' },
+      { account: 'a2@gmail.com', password: 'pass--2' },
+    ])
+  })
+
+  it('reads colon-separated logins as bulk records', () => {
+    expect(table('alice:secret1\nbob:secret2\ncarol:secret3')).toEqual({
+      mode: 'bulk',
+      rows: [
+        { account: 'alice', password: 'secret1' },
+        { account: 'bob', password: 'secret2' },
+        { account: 'carol', password: 'secret3' },
+      ],
+    })
+  })
+
+  it.each([
+    ['1. ', '2. '],
+    ['1、', '2、'],
+    ['1) ', '2) '],
+    ['(1) ', '(2) '],
+    ['（1）', '（2）'],
+    ['- ', '- '],
+    ['• ', '• '],
+    ['1\t', '2\t'],
+    ['1----', '2----'],
+    ['1 ', '2 '],
+  ])('drops list numbering %j', (m1, m2) => {
+    expect(table(`${m1}a1@gmail.com----pw1\n${m2}a2@gmail.com----pw2`).rows).toEqual([
+      { account: 'a1@gmail.com', password: 'pw1' },
+      { account: 'a2@gmail.com', password: 'pw2' },
+    ])
+  })
+
+  it('keeps the time of a date in a delimited line', () => {
+    expect(table('a1@gmail.com----pw1----2026-12-12 20:29:04').rows[0]).toEqual({
+      account: 'a1@gmail.com',
+      password: 'pw1',
+      expires: '2026-12-12 20:29:04',
+    })
+    expect(table('1.2.3.4:8080 user1 secret 2026-12-01 10:00').rows[0]).toMatchObject({
+      host: '1.2.3.4:8080',
+      expires: '2026-12-01 10:00',
+    })
+  })
+
+  it('keeps a phone number with spaces whole', () => {
+    expect(table('a1@gmail.com pw1 +1 415 555 0100').rows[0]).toEqual({
+      account: 'a1@gmail.com',
+      password: 'pw1',
+      phone: '+1 415 555 0100',
+    })
+    expect(table('+44 20 7946 0000').rows[0]).toEqual({ phone: '+44 20 7946 0000' })
+  })
+
+  it('does not take a long lower-case word for a 2FA key', () => {
+    expect(table('a1@gmail.com----correcthorsebatterystaple').rows[0]).toEqual({
+      account: 'a1@gmail.com',
+      password: 'correcthorsebatterystaple',
+    })
+  })
+
+  it('reads an otpauth URI inside a line', () => {
+    expect(table('a1@gmail.com----pw1----otpauth://totp/x?secret=JBSWY3DPEHPK3PXP').rows[0]).toEqual({
+      account: 'a1@gmail.com',
+      password: 'pw1',
+      totp: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP',
+    })
+  })
+
+  describe('header rows', () => {
+    it('maps columns by a header row', () => {
+      const r = parsePaste(
+        '邮箱----密码----辅助邮箱----2FA\n' +
+          'a1@gmail.com----pw1----r1@outlook.com----JBSWY3DPEHPK3PXP\n' +
+          'a2@gmail.com----pw2----r2@outlook.com----JBSWY3DPEHPK3PXQ',
+      )
+      expect(r.mode).toBe('bulk')
+      expect(r.entries.map((e) => e.values.map((v) => [v.label, v.role, v.value]))).toEqual([
+        [
+          ['邮箱', 'account', 'a1@gmail.com'],
+          ['密码', 'password', 'pw1'],
+          ['辅助邮箱', 'recovery', 'r1@outlook.com'],
+          ['2FA', 'totp', 'JBSWY3DPEHPK3PXP'],
+        ],
+        [
+          ['邮箱', 'account', 'a2@gmail.com'],
+          ['密码', 'password', 'pw2'],
+          ['辅助邮箱', 'recovery', 'r2@outlook.com'],
+          ['2FA', 'totp', 'JBSWY3DPEHPK3PXQ'],
+        ],
+      ])
+    })
+
+    it('reads CSV with quotes and empty cells', () => {
+      expect(
+        table('email,password,recovery\n"a1@gmail.com","p,w1",r1@outlook.com\na2@gmail.com,,r2@outlook.com'),
+      ).toEqual({
+        mode: 'bulk',
+        rows: [
+          { account: 'a1@gmail.com', password: 'p,w1', recovery: 'r1@outlook.com' },
+          { account: 'a2@gmail.com', recovery: 'r2@outlook.com' },
+        ],
+      })
+    })
+
+    it('reads a Markdown table', () => {
+      expect(
+        table(
+          '| Email | Password | 2FA |\n| --- | :---: | --- |\n' +
+            '| a1@gmail.com | pw1 | JBSWY3DPEHPK3PXP |\n| a2@gmail.com | pw2 | JBSWY3DPEHPK3PXQ |',
+        ),
+      ).toEqual({
+        mode: 'bulk',
+        rows: [
+          { account: 'a1@gmail.com', password: 'pw1', totp: 'JBSWY3DPEHPK3PXP' },
+          { account: 'a2@gmail.com', password: 'pw2', totp: 'JBSWY3DPEHPK3PXQ' },
+        ],
+      })
+    })
+
+    it('reads a "格式：" line as the header', () => {
+      expect(
+        table(
+          '格式：账号----密码----辅助邮箱\na1@gmail.com----pw1----r1@outlook.com\na2@gmail.com----pw2----r2@outlook.com',
+        ),
+      ).toEqual({ mode: 'bulk', rows: [login(1), login(2)] })
+      expect(
+        table(
+          '账号格式: 账号----密码----辅助邮箱\na1@gmail.com----pw1----r1@outlook.com\na2@gmail.com----pw2----r2@outlook.com',
+        ),
+      ).toEqual({ mode: 'bulk', rows: [login(1), login(2)] })
+    })
+
+    it('trusts the header over the value shape', () => {
+      expect(table('username,password,email\nbob,13800138000,bob@example.com')).toEqual({
+        mode: 'single',
+        rows: [{ username: 'bob', password: '13800138000', account: 'bob@example.com' }],
+      })
+      expect(table('user pass\nalice secret1\nbob secret2').rows).toEqual([
+        { username: 'alice', password: 'secret1' },
+        { username: 'bob', password: 'secret2' },
+      ])
+    })
+
+    it('keeps unknown columns as fields under the header label', () => {
+      expect(table('邮箱,密码,备注\na1@gmail.com,pw1,老号\na2@gmail.com,pw2,新号').rows).toEqual([
+        { account: 'a1@gmail.com', password: 'pw1', 备注: '老号' },
+        { account: 'a2@gmail.com', password: 'pw2', 备注: '新号' },
+      ])
+    })
+  })
+
+  describe('records spread over several lines', () => {
+    it('splits repeated key-value blocks into records', () => {
+      const blocks =
+        '账号：a1@gmail.com\n密码：pw1\n辅助邮箱：r1@outlook.com\n\n账号：a2@gmail.com\n密码：pw2\n辅助邮箱：r2@outlook.com'
+      expect(table(blocks)).toEqual({ mode: 'bulk', rows: [login(1), login(2)] })
+      expect(parsePaste(blocks).entries[1]!.values[0]).toMatchObject({ label: '账号', role: 'account' })
+      // without blank lines, the repeated label starts the next record
+      expect(table('Email: a1@gmail.com\nPassword: pw1\nEmail: a2@gmail.com\nPassword: pw2')).toEqual({
+        mode: 'bulk',
+        rows: [
+          { account: 'a1@gmail.com', password: 'pw1' },
+          { account: 'a2@gmail.com', password: 'pw2' },
+        ],
+      })
+    })
+
+    it('splits proxies given as key-value blocks', () => {
+      const r = parsePaste('IP: 1.2.3.4\n端口: 8080\n\nIP: 1.2.3.5\n端口: 8081')
+      expect(r.mode).toBe('bulk')
+      expect(r.entries.map((e) => entryToCard(e, guessTemplate(e), 'zh').fields[0]!.value)).toEqual([
+        '1.2.3.4:8080',
+        '1.2.3.5:8081',
+      ])
+    })
+
+    it('splits labelled records, one per line', () => {
+      expect(table('账号 a1@gmail.com 密码 pw1\n账号 a2@gmail.com 密码 pw2')).toEqual({
+        mode: 'bulk',
+        rows: [
+          { account: 'a1@gmail.com', password: 'pw1' },
+          { account: 'a2@gmail.com', password: 'pw2' },
+        ],
+      })
+      expect(table('账号:a1@gmail.com 密码:pw1\n账号:a2@gmail.com 密码:pw2').mode).toBe('bulk')
+    })
+
+    it('reads blocks of one value per line, separated by blank lines', () => {
+      expect(table('a1@gmail.com\npw1\nr1@outlook.com\n\na2@gmail.com\npw2\nr2@outlook.com')).toEqual({
+        mode: 'bulk',
+        rows: [login(1), login(2)],
+      })
+      // a 2FA key on the line after its login
+      expect(
+        table('a1@gmail.com----pw1\nJBSWY3DPEHPK3PXP\na2@gmail.com----pw2\nJBSWY3DPEHPK3PXQ').rows.map((r) => r.totp),
+      ).toEqual(['JBSWY3DPEHPK3PXP', 'JBSWY3DPEHPK3PXQ'])
+    })
+
+    it('reads a list of e-mails as one account each', () => {
+      expect(table('a1@gmail.com\na2@gmail.com\na3@gmail.com')).toEqual({
+        mode: 'bulk',
+        rows: [{ account: 'a1@gmail.com' }, { account: 'a2@gmail.com' }, { account: 'a3@gmail.com' }],
+      })
+    })
+
+    it('keeps one record and its notes together', () => {
+      expect(table('a@gmail.com\nr@outlook.com')).toEqual({
+        mode: 'single',
+        rows: [{ account: 'a@gmail.com', recovery: 'r@outlook.com' }],
+      })
+      const e = parsePaste('a@gmail.com\nPass123\n\n首次登录请修改密码').entries
+      expect(e).toHaveLength(1)
+      expect(e[0]!.rest).toBe('首次登录请修改密码')
+      // labels shared by two values of one record ("代理" and "地址" are both hosts) don't split it
+      expect(parsePaste('代理 1.2.3.4:8080 用户名 u1 地址 5.6.7.8:1080').mode).toBe('single')
+    })
+
+    it('keeps a title line above a list as notes of the first entry', () => {
+      const r = parsePaste('以下是账号：\na1@gmail.com----pw1\na2@gmail.com----pw2')
+      expect(r.mode).toBe('bulk')
+      expect(r.entries.map((e) => e.values.map((v) => v.value))).toEqual([
+        ['a1@gmail.com', 'pw1'],
+        ['a2@gmail.com', 'pw2'],
+      ])
+      expect(r.entries[0]!.rest).toBe('以下是账号：')
+    })
+
+    it('reads a label alone on its line with the value on the next', () => {
+      expect(table('账号\na1@gmail.com\n密码\npw1')).toEqual({
+        mode: 'single',
+        rows: [{ account: 'a1@gmail.com', password: 'pw1' }],
+      })
+    })
+
+    it('keeps every line of a message', () => {
+      const e = parsePaste('您好，您的账号信息如下：\n账号：a@gmail.com\n密码：Pw1\n\n请妥善保管。').entries[0]!
+      expect(e.values.map((v) => v.role)).toEqual(['account', 'password'])
+      expect(e.rest).toBe('您好，您的账号信息如下：\n请妥善保管。')
+    })
+
+    it('keeps a copied item with several cards as one entry', () => {
+      const text =
+        'My Google\n\n[Google]\n邮箱: a@gmail.com\n密码: x1\n\n[代理]\n地址: 1.2.3.4:8080\n用户名: u1\n密码: p1'
+      const r = parsePaste(text)
+      expect(r.mode).toBe('single')
+      expect(r.entries[0]!.name).toBe('My Google')
+    })
+  })
+
+  describe('proxies', () => {
+    it.each([
+      ['user1:secret:1.2.3.4:8080', '1.2.3.4:8080'],
+      ['1.2.3.4:8080@user1:secret', '1.2.3.4:8080'],
+      ['1.2.3.4|8080|user1|secret', '1.2.3.4:8080'],
+      ['1.2.3.4 8080 user1 secret', '1.2.3.4:8080'],
+      ['1.2.3.4----8080----user1----secret', '1.2.3.4:8080'],
+      ['socks5://1.2.3.4:1080:user1:secret', 'socks5://1.2.3.4:1080'],
+      ['gate.example.net:7000:user1:secret', 'gate.example.net:7000'],
+    ])('reads %s', (text, host) => {
+      expect(table(text).rows[0]).toEqual({ host, username: 'user1', password: 'secret' })
+    })
+
+    it('does not read the words "user" or "pass" inside a proxy as labels', () => {
+      expect(table('1.2.3.4:8080:user:pass').rows[0]).toEqual({
+        host: '1.2.3.4:8080',
+        username: 'user',
+        password: 'pass',
+      })
+    })
+
+    it('decodes credentials in a proxy URI', () => {
+      expect(table('socks5://us%40er:p%3Ass@1.2.3.4:1080').rows[0]).toEqual({
+        host: 'socks5://1.2.3.4:1080',
+        username: 'us@er',
+        password: 'p:ss',
+      })
+    })
+
+    it('reads a list of bare proxies as one proxy each', () => {
+      expect(table('1.2.3.4:8080\n1.2.3.5:8080\nsocks5://1.2.3.6:1080')).toEqual({
+        mode: 'bulk',
+        rows: [{ host: '1.2.3.4:8080' }, { host: '1.2.3.5:8080' }, { host: 'socks5://1.2.3.6:1080' }],
+      })
+    })
+  })
+
+  describe('2FA keys', () => {
+    it('reads a key written in groups', () => {
+      expect(table('JBSW Y3DP EHPK 3PXP').rows[0]).toEqual({ totp: 'JBSWY3DPEHPK3PXP' })
+      expect(table('a1@gmail.com pw1 abcd efgh ijkl mnop qrst uvwx yz23 4567').rows[0]).toEqual({
+        account: 'a1@gmail.com',
+        password: 'pw1',
+        totp: 'abcdefghijklmnopqrstuvwxyz234567',
+      })
+    })
+  })
+})
+
 describe('entryToCard', () => {
   it('fills template slots and appends extras', () => {
     const entry = parsePaste('a@gmail.com----pw----+1 415 555 0100').entries[0]!

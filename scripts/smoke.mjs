@@ -219,6 +219,32 @@ try {
     assert.equal(await page.getByRole('row').count(), before + 3)
   })
 
+  await step('Ctrl+V of several accounts on an ID creates IDs, not one card', async () => {
+    const before = await page.getByRole('row').count()
+    await page.getByRole('row').getByText('Linda Russo', { exact: true }).click()
+    await page.waitForURL(/\/i\//)
+    await page.evaluate(() => {
+      const data = new DataTransfer()
+      data.setData(
+        'text/plain',
+        'c1.smoke@gmail.com----Pw!c1----JBSWY3DPEHPK3PXP\n\nc2.smoke@gmail.com | pwc2 | mfrggzdfmztwq2lknnwg23tpobyxe5lw',
+      )
+      document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    })
+    const dialog = page.locator('[role="dialog"]')
+    await dialog.getByText('粘贴导入', { exact: true }).waitFor()
+    assert.equal(await dialog.locator('[data-paste-row]').count(), 2)
+    assert.match(
+      await dialog.locator('[data-paste-row]').first().textContent(),
+      /c1\.smoke@gmail\.com[\s\S]*密码 · 2FA/,
+    )
+    await dialog.getByRole('button', { name: /创建 2 个/ }).click()
+    await page.getByText('已创建 2 个 ID').waitFor()
+    await page.keyboard.press('Escape')
+    await page.waitForURL(`${base}/`)
+    assert.equal(await page.getByRole('row').count(), before + 2)
+  })
+
   await step('a proxy card copies as one line, in the format picked', async () => {
     await page.getByRole('row').getByText('Linda Russo', { exact: true }).click()
     await page.locator('[data-proxy-copy]').click()

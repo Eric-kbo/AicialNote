@@ -25,7 +25,8 @@ deliberately deferred; the owner wants the frontend usable first.
 ### Verified
 
 - Unit tests (`pnpm test`):
-  - 46 for core: format, TOTP against RFC 6238 vectors, smart paste, history/trash/readable rules, the note tree
+  - 148 for core: format, TOTP against RFC 6238 vectors, smart paste (every delimiter, header rows, CSV/Markdown
+    tables, records spread over several lines, proxy shapes, grouped 2FA keys), history/trash/readable rules, the note tree
     (ordering, flattening, depth limits, move/indent/outdent rules), page → Markdown/plain text, and the backup
     format and import rules (newer-wins, display-id renumbering, unfiling lost locations, newer format refused).
   - 9 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
@@ -39,7 +40,7 @@ deliberately deferred; the owner wants the frontend usable first.
   - click-to-copy works, including for passwords;
   - search works;
   - delete → Undo, and delete → `trash/`;
-  - bulk paste works;
+  - bulk paste works, also as Ctrl+V on an ID (several records become IDs, not one card);
   - notes: a new notebook comes with a section and page; rename; title + `/` menu + Ctrl+B + `[]` task shortcut reach
     `notes/<id>.json` and `readable/笔记/*.md`; pasting an HTML table (as from OneNote) keeps it; Tab makes a
     subpage; drag reorders; deleting a section trashes its pages and Undo restores them; Ctrl+K finds pages by body
@@ -77,7 +78,9 @@ deliberately deferred; the owner wants the frontend usable first.
    from the menu (dragging a page onto a sidebar section is implemented but not covered by the smoke test).
 4. Add settings: edit statuses and custom templates, and "save card as template".
 5. Migrate from OneNote: paste a whole OneNote table, or import CSV, with column → field mapping. See "Column shapes
-   to migrate" below. (Pasting OneNote content into a page already keeps headings, lists and tables.)
+   to migrate" below. (Pasting OneNote content into a page already keeps headings, lists and tables. Smart paste
+   already maps the columns of a pasted table with a header row by the header; still missing are a UI to fix the
+   mapping, and 状态 → item status instead of a field.)
 6. Add unit tests for `SyncEngine` with `MemoryAdapter`. Today it is covered only by the smoke test.
 7. Use incremental pulls: Drive's `changes` API and Graph's `delta`, instead of listing `items/` and `notes/` every
    60s.
