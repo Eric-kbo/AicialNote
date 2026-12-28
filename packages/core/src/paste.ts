@@ -19,6 +19,8 @@ import { isTotpSecret } from './totp'
  *      The whole rest of the line is the value, and labels without a role still become fields.
  *      When the record's first label (or its account / host label) comes again, the next record starts.
  *   6. Blocks of one value per line, separated by blank lines → one entry per block.
+ *   7. JSON: the whole text, one object per line, or an object under a record's line, whose keys join that record.
+ * Tokens ("1//0…", "ghu_…") become secret fields of their own.
  */
 
 export interface ParsedValue {
@@ -89,6 +91,18 @@ function looksLikeTotp(v: string) {
   return isTotpSecret(compact)
 }
 
+/**
+ * Tokens that sellers hand out with an account, by shape, and the label of the field they get. They are secrets,
+ * so the field is a password field (masked, out of the search index), not notes.
+ */
+const TOKENS: Array<[RegExp, string]> = [
+  // Google OAuth refresh token
+  [/^1\/\/0[\w-]{20,}$/, 'Refresh Token'],
+  // GitHub: ghp_ personal, gho_ OAuth, ghu_ user-to-server, ghs_ server-to-server, ghr_ refresh, github_pat_
+  [/^(?:gh[oprsu]_[A-Za-z0-9]{30,}|github_pat_\w{30,})$/, 'Token'],
+]
+const tokenLabel = (v: string) => TOKENS.find(([re]) => re.test(v))?.[1]
+
 function decode(s: string) {
   try {
     return decodeURIComponent(s)
@@ -126,7 +140,7 @@ function isHost(v: string) {
   return HOST_PORT.test(v) && /\d/.test(v) && (v.includes(':') || IPV4_ONLY.test(v))
 }
 
-type Kind = 'email' | 'url' | 'totp' | 'proxy' | 'host' | 'phone' | 'date' | 'plain'
+type Kind = 'email' | 'url' | 'totp' | 'token' | 'proxy' | 'host' | 'phone' | 'date' | 'plain'
 
 function classify(v: string): Kind {
   if (proxyShape(v)) return 'proxy'
@@ -134,6 +148,7 @@ function classify(v: string): Kind {
   if (URL_RE.test(v)) return 'url'
   if (DATE_TIME.test(v)) return 'date'
   if (isHost(v)) return 'host'
+  if (tokenLabel(v)) return 'token'
   if (looksLikeTotp(v)) return 'totp'
   if (isPhone(v)) return 'phone'
   return 'plain'
@@ -169,6 +184,9 @@ function assignByShape(rows: Row[]): ParsedEntry {
           break
         case 'totp':
           has('totp') ? left.push(v) : add('totp', v.replace(/\s/g, ''))
+          break
+        case 'token':
+          values.push({ value: v, label: tokenLabel(v)!, type: 'password' })
           break
         case 'proxy': {
           if (has('host')) {
@@ -456,10 +474,15 @@ function meaningFor(label: string, value: string, taken: Set<FieldRole>): LabelM
   const fits = known.filter((m) => !m.role || fitsRole(m.role, value))
   const meaning = fits.find((m) => m.role && !taken.has(m.role)) ?? fits.find((m) => !m.role)
   // A second value for a role already filled, or one that doesn't fit: keep it as a field under its label.
-  return meaning ?? { type: fits[0]?.type ?? shapeType(value) }
+  return meaning ?? { type: fits[0]?.type ?? shapeType(value, label) }
 }
 
-function shapeType(value: string): FieldType {
+// "oauth_token", "Refresh Token", "client_secret" name a secret; "token_type" does not.
+const SECRET_LABEL = /(?:^|\s)token$|secret/
+
+/** The type of a value whose label has no meaning of its own. */
+function shapeType(value: string, label: string): FieldType {
+  if (tokenLabel(value) || SECRET_LABEL.test(norm(label))) return 'password'
   if (EMAIL.test(value)) return 'email'
   if (URL_RE.test(value)) return 'url'
   if (DATE_TIME.test(value)) return 'date'
@@ -568,7 +591,7 @@ function expandLine(line: string): string[] {
 function pairsToValues(pairs: Pair[]): ParsedValue[] {
   const taken = new Set<FieldRole>()
   return pairs.map((p) => {
-    const meaning = p.known ? meaningFor(p.key, p.value, taken) : { type: shapeType(p.value) }
+    const meaning = p.known ? meaningFor(p.key, p.value, taken) : { type: shapeType(p.value, p.key) }
     const v: ParsedValue = { value: p.value, label: p.label, type: meaning.type }
     if (meaning.role) {
       v.role = meaning.role
@@ -701,6 +724,74 @@ function parseJson(text: string): PasteResult | null {
     return { mode: data.length > 1 ? 'bulk' : 'single', entries: data.map(entry) }
   }
   return null
+}
+
+function jsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const data: unknown = JSON.parse(text)
+    return isRecord(data) ? data : null
+  } catch {
+    return null
+  }
+}
+
+// How many lines one object among other lines may span. Bounds the work on text full of braces.
+const MAX_OBJECT_LINES = 200
+
+/** A JSON object that starts on line `i`, written on one line or several, and the line after it. */
+function objectAt(lines: string[], i: number): { object: Record<string, unknown>; next: number } | null {
+  if (!lines[i]!.trimStart().startsWith('{')) return null
+  for (let j = i; j < Math.min(lines.length, i + MAX_OBJECT_LINES); j++) {
+    if (!lines[j]!.trimEnd().endsWith('}')) continue
+    const object = jsonObject(lines.slice(i, j + 1).join('\n'))
+    if (object) return { object, next: j + 1 }
+  }
+  return null
+}
+
+/** Adds an object's values to a record. A role the record already has stays a field under the object's label. */
+function addValues(entry: ParsedEntry, values: ParsedValue[]) {
+  for (const v of values) {
+    const same = entry.values.filter((x) => v.role && x.role === v.role)
+    if (same.some((x) => x.value === v.value)) continue
+    entry.values.push(same.length ? { value: v.value, label: v.label, type: v.type } : v)
+  }
+}
+
+/**
+ * JSON objects among other lines, such as the token file a seller puts under a login:
+ * "user----pw----KEY\n{"oauth_token": "…"}". An object's keys are added to the record on the lines just above
+ * it. An object with no text above it (at the top, or under another object) is a record of its own, so one object
+ * per line is one record each. Null when there is no object.
+ */
+function parseWithObjects(text: string): PasteResult | null {
+  const lines = text.split('\n')
+  const parts: Array<string[] | Record<string, unknown>> = []
+  for (let i = 0; i < lines.length; ) {
+    const found = objectAt(lines, i)
+    const last = parts.at(-1)
+    if (found) parts.push(found.object)
+    else if (Array.isArray(last)) last.push(lines[i]!)
+    else parts.push([lines[i]!])
+    i = found ? found.next : i + 1
+  }
+  if (parts.every(Array.isArray)) return null
+  const entries: ParsedEntry[] = []
+  let above: ParsedEntry | undefined
+  for (const part of parts) {
+    if (Array.isArray(part)) {
+      const own = part.join('\n').trim()
+      const parsed = own ? parseText(own).entries : []
+      entries.push(...parsed)
+      above = parsed.at(-1)
+      continue
+    }
+    const values = pairsToValues(jsonPairs(part))
+    if (above) addValues(above, values)
+    else entries.push({ values, rest: '' })
+    above = undefined
+  }
+  return { mode: entries.length > 1 ? 'bulk' : 'single', entries }
 }
 
 // --- delimited lines ---------------------------------------------------------
@@ -1034,10 +1125,11 @@ function hasLabels(text: string): boolean {
 export function parsePaste(input: string): PasteResult {
   const original = input.replace(/\r\n?/g, '\n').trim()
   if (!original) return { mode: 'single', entries: [] }
+  return parseJson(original) ?? parseWithObjects(original) ?? parseText(original)
+}
 
-  const json = parseJson(original)
-  if (json) return json
-
+/** Text without JSON in it. */
+function parseText(original: string): PasteResult {
   const table = parseTable(original)
   if (table) return table
 

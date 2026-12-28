@@ -149,7 +149,13 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
 
 **Smart paste (`packages/core/src/paste.ts`, see the tests for examples)**
 
-- Order in `parsePaste`: JSON → header-row table → key-value lines → labelled text → unlabelled lines.
+- Order in `parsePaste`: JSON → JSON objects among lines → header-row table → key-value lines → labelled text →
+  unlabelled lines. An object's keys join the record on the lines just above it (a seller's token file under
+  `user----pw----KEY`). Without that, its commas cut it into a garbage record of its own. An object with no text
+  above it is its own record, so JSON Lines work.
+- Tokens are secrets, never notes (notes are searchable). Known shapes (`1//0…` Google refresh token, `ghu_…`
+  GitHub) get a `password` field under their own label, and so does any value under a label ending in `token`
+  or containing `secret` (`oauth_token`, `client_secret`; not `token_type`). Add new shapes to `TOKENS`.
 - The e-mail regex needs a letter TLD. A looser one read `a@gmail.com----pw` and `a@gmail.com:pw` as one address.
 - ASCII labels need word boundaries; otherwise `user` matches inside `user1` in `1.2.3.4:8080:user1:pass`. They
   also must not follow `:/@_?&-`, so the `user` of `…:8080:user:pass` and the `secret` of `otpauth://…?secret=` are

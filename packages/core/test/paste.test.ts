@@ -647,6 +647,108 @@ describe('parsePaste: bulk lists and common formats', () => {
     })
   })
 
+  describe('tokens', () => {
+    // Fake values in the shapes sellers hand out with an account.
+    const REFRESH = '1//0gDemoOnlyCgYIARAAGAQSNwF-L9IrNotARealToken_ForTests0123456789abcdefGHIJKLmnop'
+    const GITHUB = 'ghu_FakeTokenForTestsOnly'.padEnd(40, '0')
+    const KEY = 'abcd efgh ijkl mnop qrst uvwx yz23 4567'
+
+    it('keeps an OAuth refresh token after a login as a secret field', () => {
+      const r = parsePaste(`a1@gmail.com----Orbit545#----${KEY}----${REFRESH}`)
+      expect(r.mode).toBe('single')
+      expect(r.entries[0]).toEqual({
+        values: [
+          { role: 'account', value: 'a1@gmail.com' },
+          { role: 'password', value: 'Orbit545#' },
+          { role: 'totp', value: 'abcdefghijklmnopqrstuvwxyz234567' },
+          { label: 'Refresh Token', value: REFRESH, type: 'password' },
+        ],
+        rest: '',
+      })
+      expect(guessTemplate(r.entries[0]!)).toBe('google')
+      const line = (n: number) => `a${n}@gmail.com----pw${n}----${KEY}----${REFRESH}`
+      expect(table(`${line(1)}\n\n${line(2)}`).rows.map((row) => row['Refresh Token'])).toEqual([REFRESH, REFRESH])
+      expect(table(`demo-dev01----pw1----${GITHUB}`).rows[0]).toEqual({
+        account: 'demo-dev01',
+        password: 'pw1',
+        Token: GITHUB,
+      })
+    })
+
+    it('reads a token back from a copied card as a secret', () => {
+      const e = parsePaste(`a1@gmail.com----pw1----${REFRESH}`).entries[0]!
+      const back = parsePaste(cardToText(entryToCard(e, 'google', 'zh'))).entries[0]!
+      expect(back.values.at(-1)).toEqual({ label: 'Refresh Token', value: REFRESH, type: 'password' })
+      // A label that names a token or a secret makes its value one, whatever it looks like.
+      expect(
+        parsePaste('access_token: opaque-value-1\nclient_secret: opaque-value-2\ntoken_type: Bearer').entries[0]!
+          .values,
+      ).toEqual([
+        { label: 'access_token', value: 'opaque-value-1', type: 'password' },
+        { label: 'client_secret', value: 'opaque-value-2', type: 'password' },
+        { label: 'token_type', value: 'Bearer', type: 'text' },
+      ])
+    })
+  })
+
+  describe('JSON among other lines', () => {
+    const GITHUB = 'ghu_FakeTokenForTestsOnly'.padEnd(40, '0')
+    const tokenFile = (login: string) =>
+      `{"type":"github_oauth","oauth_token":"${GITHUB}","expected_login":"${login}","expected_plan":"individual_max"}`
+
+    it('adds the keys of a JSON object to the record on the line above it', () => {
+      const r = parsePaste(`demo-dev01----2oMx&yZ*+L@8----JBSWY3DPEHPK3PXP  \n${tokenFile('demo-dev01')}`)
+      expect(r.mode).toBe('single')
+      const e = r.entries[0]!
+      expect(e.values).toEqual([
+        { role: 'account', value: 'demo-dev01' },
+        { role: 'password', value: '2oMx&yZ*+L@8' },
+        { role: 'totp', value: 'JBSWY3DPEHPK3PXP' },
+        { label: 'type', value: 'github_oauth', type: 'text' },
+        { label: 'oauth_token', value: GITHUB, type: 'password' },
+        { label: 'expected_login', value: 'demo-dev01', type: 'text' },
+        { label: 'expected_plan', value: 'individual_max', type: 'text' },
+      ])
+      expect(e.rest).toBe('')
+      expect(guessTemplate(e)).toBe('website')
+      expect(guessName(e)).toBe('demo-dev01')
+    })
+
+    it('splits records that each have a JSON object under them', () => {
+      const r = parsePaste(
+        `demo-dev01----pw1----JBSWY3DPEHPK3PXP\n${tokenFile('demo-dev01')}\n\n` +
+          `demo-dev02----pw2----JBSWY3DPEHPK3PXQ\n{\n  "oauth_token": "${GITHUB}"\n}`,
+      )
+      expect(r.mode).toBe('bulk')
+      expect(r.entries.map((e) => e.values.map((v) => v.role ?? v.label))).toEqual([
+        ['account', 'password', 'totp', 'type', 'oauth_token', 'expected_login', 'expected_plan'],
+        ['account', 'password', 'totp', 'oauth_token'],
+      ])
+    })
+
+    it('reads one JSON object per line as one record each', () => {
+      expect(
+        table('{"email": "a1@gmail.com", "password": "pw1"}\n{"email": "a2@gmail.com", "password": "pw2"}'),
+      ).toEqual({
+        mode: 'bulk',
+        rows: [
+          { account: 'a1@gmail.com', password: 'pw1' },
+          { account: 'a2@gmail.com', password: 'pw2' },
+        ],
+      })
+    })
+
+    it('keeps a JSON value that repeats a role under its own label', () => {
+      expect(
+        parsePaste('a1@gmail.com----pw1\n{"email": "a1@gmail.com", "password": "pw9"}').entries[0]!.values,
+      ).toEqual([
+        { role: 'account', value: 'a1@gmail.com' },
+        { role: 'password', value: 'pw1' },
+        { label: 'password', value: 'pw9', type: 'password' },
+      ])
+    })
+  })
+
   describe('2FA keys', () => {
     it('reads a key written in groups', () => {
       expect(table('JBSW Y3DP EHPK 3PXP').rows[0]).toEqual({ totp: 'JBSWY3DPEHPK3PXP' })

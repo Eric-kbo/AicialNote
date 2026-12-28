@@ -25,9 +25,10 @@ deliberately deferred; the owner wants the frontend usable first.
 ### Verified
 
 - Unit tests (`pnpm test`):
-  - 148 for core: format, TOTP against RFC 6238 vectors, smart paste (every delimiter, header rows, CSV/Markdown
-    tables, records spread over several lines, proxy shapes, grouped 2FA keys), history/trash/readable rules, the note tree
-    (ordering, flattening, depth limits, move/indent/outdent rules), page → Markdown/plain text, and the backup
+  - 154 for core: format, TOTP against RFC 6238 vectors, smart paste (every delimiter, header rows, CSV/Markdown
+    tables, records spread over several lines, proxy shapes, grouped 2FA keys, OAuth tokens, JSON among lines),
+    history/trash/readable rules, the note tree (ordering, flattening, depth limits, move/indent/outdent rules),
+    page → Markdown/plain text, and the backup
     format and import rules (newer-wins, display-id renumbering, unfiling lost locations, newer format refused).
   - 9 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
     409/412 handling and the 401-refresh-once path.
