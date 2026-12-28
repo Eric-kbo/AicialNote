@@ -675,10 +675,43 @@ describe('parsePaste: bulk lists and common formats', () => {
       })
     })
 
+    it('splits colon lines whose 2FA key is written in groups', () => {
+      const line = (n: number) => `a${n}@gmail.com:Orbit6023${n}:${KEY}:${REFRESH}`
+      expect(table(`${line(1)}\n${line(2)}`)).toEqual({
+        mode: 'bulk',
+        rows: [1, 2].map((n) => ({
+          account: `a${n}@gmail.com`,
+          password: `Orbit6023${n}`,
+          totp: 'abcdefghijklmnopqrstuvwxyz234567',
+          'Refresh Token': REFRESH,
+        })),
+      })
+    })
+
+    it('keeps "--" inside a token when the line is cut at colons', () => {
+      const token = '1//04Demo--OnlyCgYIARAAGAQSSQF-L9IrFake_ValueForTests'
+      expect(table(`a1@gmail.com:pw1:JBSWY3DPEHPK3PXP:${token}`).rows[0]).toEqual({
+        account: 'a1@gmail.com',
+        password: 'pw1',
+        totp: 'JBSWY3DPEHPK3PXP',
+        'Refresh Token': token,
+      })
+      expect(table('a1@gmail.com:pass--1:r1@outlook.com').rows[0]).toEqual({
+        account: 'a1@gmail.com',
+        password: 'pass--1',
+        recovery: 'r1@outlook.com',
+      })
+      // a dash run that cuts more values than the colons is still the delimiter
+      expect(table('a1@gmail.com--pw1--10:30').rows[0]).toMatchObject({ account: 'a1@gmail.com', password: 'pw1' })
+    })
+
     it('reads a token back from a copied card as a secret', () => {
-      const e = parsePaste(`a1@gmail.com----pw1----${REFRESH}`).entries[0]!
+      // Real refresh tokens run to 127 characters or more.
+      const long = `${REFRESH}${'x'.repeat(60)}`
+      const e = parsePaste(`a1@gmail.com----pw1----${long}`).entries[0]!
       const back = parsePaste(cardToText(entryToCard(e, 'google', 'zh'))).entries[0]!
-      expect(back.values.at(-1)).toEqual({ label: 'Refresh Token', value: REFRESH, type: 'password' })
+      expect(back.rest).toBe('')
+      expect(back.values.at(-1)).toEqual({ label: 'Refresh Token', value: long, type: 'password' })
       // A label that names a token or a secret makes its value one, whatever it looks like.
       expect(
         parsePaste('access_token: opaque-value-1\nclient_secret: opaque-value-2\ntoken_type: Bearer').entries[0]!

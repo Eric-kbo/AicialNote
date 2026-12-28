@@ -455,6 +455,8 @@ function indexLabels() {
     for (const s of spellings(d.label)) learn(s, { role, type: d.type })
   }
   for (const [alias, role] of ALIAS_TO_ROLE) learn(alias, { role, type: ROLE_DEFAULTS[role].type })
+  // The fields a token gets, so a copied card reads back however long the token is.
+  for (const [, label] of TOKENS) learn(norm(label), { type: 'password' })
 }
 indexLabels()
 
@@ -864,13 +866,28 @@ const AFTER_EMAIL: Splitter = {
 /** What a line can be as a whole, spaces and colons included ("JBSW Y3DP …", "2026-12-12 20:29:04"). */
 const WHOLE = new Set<Kind>(['email', 'url', 'proxy', 'host', 'date', 'totp'])
 
+/**
+ * Whether colons may cut the line ("a@b.com:pw:1.2.3.4:8080"). Not "Key: value", a URL or a sentence: spaces may
+ * only sit inside a 2FA key written in groups ("a@b.com:pw:abcd efgh …:1//0…").
+ */
+function colonDelimited(line: string): boolean {
+  if (!/[:：]/.test(line) || line.includes('://') || /\s[:：]|[:：]\s/.test(line)) return false
+  return line.split(/[:：]/).every((cell) => !/\s/.test(cell) || looksLikeTotp(cell))
+}
+
 /** The delimiters a line may use, strongest first. */
 function splitters(line: string): Splitter[] {
   const out: Splitter[] = []
+  const colons = colonDelimited(line)
   if (line.includes('\t')) out.push(quotedOr('\t', /[ \t]*\t[ \t]*/))
   // The longest run of dashes is the delimiter, so "pass--1" survives in "a@b.com----pass--1".
   const dashes = line.match(/-{2,}/g)
-  if (dashes) out.push(byPattern(new RegExp(String.raw`\s*-{${Math.max(...dashes.map((d) => d.length))},}\s*`)))
+  if (dashes) {
+    const run = Math.max(...dashes.map((d) => d.length))
+    const dash = byPattern(new RegExp(String.raw`\s*-{${run},}\s*`))
+    // Tokens and passwords may hold "--": a short run that cuts fewer values than the colons is part of one.
+    if (run >= 4 || !colons || dash.split(line).length >= COLONS.split(line).length) out.push(dash)
+  }
   if (/[—–]{2,}/.test(line)) out.push(byPattern(/\s*[—–]{2,}\s*/))
   if (/[|｜丨]/.test(line)) out.push(byPattern(/\s*[|｜丨]\s*/))
   if (/[;；]/.test(line)) out.push(quotedOr(';；', /\s*[;；]\s*/))
@@ -879,7 +896,7 @@ function splitters(line: string): Splitter[] {
   const kind = classify(line)
   if (WHOLE.has(kind) || (kind === 'phone' && line.startsWith('+'))) return out
   if (EMAIL_GLUED.test(line)) out.push(AFTER_EMAIL)
-  if (/[:：]/.test(line) && !/\s/.test(line) && !line.includes('://')) out.push(COLONS)
+  if (colons) out.push(COLONS)
   if (/\s/.test(line)) out.push(byPattern(/\s+/))
   return out
 }

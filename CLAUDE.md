@@ -162,9 +162,11 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
   values. A label's value may sit on the next line only when the label stands alone there; `以下是账号：` above a
   list is a title.
 - A line's delimiter is the strongest present: tab, the **longest** dash run (`pass--1` survives inside `----`),
-  `——`, `|｜丨`, `;；`, `,，` (CSV quotes respected), `/`, an e-mail glued by `/` or `-`, colon (only without
-  spaces, URLs, proxies or hosts), whitespace. `rejoin` puts back what a delimiter cut: an IP and its port column,
-  a date and its time, a 2FA key in groups, a spaced phone number.
+  `——`, `|｜丨`, `;；`, `,，` (CSV quotes respected), `/`, an e-mail glued by `/` or `-`, colon (no space next to
+  a colon, spaces only inside a 2FA key in groups, no URLs, proxies or hosts), whitespace. A run of 2–3 dashes
+  that cuts fewer values than the colons is part of a value: refresh tokens are random base64url, and about 1 in
+  40 holds `--`. `rejoin` puts back what a delimiter cut: an IP and its port column, a date and its time, a 2FA key
+  in groups, a spaced phone number.
 - A header row (all cells names, at least two known labels, maybe after `格式：`, in the first three lines) maps
   the columns of the rows below it, so CSV, TSV and Markdown tables work and the header beats the value's shape.
 - Records over several lines: in key-value text, a record's first label (or an account/host label) coming again
