@@ -688,6 +688,36 @@ describe('parsePaste: bulk lists and common formats', () => {
       })
     })
 
+    it('reads an app password and a country after a Google login', () => {
+      expect(
+        table(
+          'a1.demo@gmail.com:C9MrDemo#w:r-1.demo@hotmail.co.uk:JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP:abcdefghijklmnop:United States',
+        ),
+      ).toEqual({
+        mode: 'single',
+        rows: [
+          {
+            account: 'a1.demo@gmail.com',
+            password: 'C9MrDemo#w',
+            recovery: 'r-1.demo@hotmail.co.uk',
+            totp: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+            'App Password': 'abcdefghijklmnop',
+            region: 'United States',
+          },
+        ],
+      })
+      const app = { label: 'App Password', value: 'abcdefghijklmnop', type: 'password' }
+      const e = parsePaste('a1@gmail.com----pw1----abcd efgh ijkl mnop').entries[0]!
+      expect(e.values.at(-1)).toEqual(app)
+      // a copied card keeps it a secret
+      expect(parsePaste(cardToText(entryToCard(e, 'google', 'zh'))).entries[0]!.values.at(-1)).toEqual(app)
+      // a country in English or Chinese, or its code, once the login is filled
+      expect(table('a1@gmail.com----pw1----美国').rows[0]).toMatchObject({ region: '美国' })
+      expect(table('a1@gmail.com----pw1----r1@outlook.com----US').rows[0]).toMatchObject({ region: 'US' })
+      // a word that could be a country is still the password when the password is missing
+      expect(table('a1@gmail.com----Jordan').rows[0]).toEqual({ account: 'a1@gmail.com', password: 'Jordan' })
+    })
+
     it('keeps "--" inside a token when the line is cut at colons', () => {
       const token = '1//04Demo--OnlyCgYIARAAGAQSSQF-L9IrFake_ValueForTests'
       expect(table(`a1@gmail.com:pw1:JBSWY3DPEHPK3PXP:${token}`).rows[0]).toEqual({

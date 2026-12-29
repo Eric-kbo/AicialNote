@@ -156,6 +156,9 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
 - Tokens are secrets, never notes (notes are searchable). Known shapes (`1//0…` Google refresh token, `ghu_…`
   GitHub) get a `password` field under their own label, and so does any value under a label ending in `token`
   or containing `secret` (`oauth_token`, `client_secret`; not `token_type`). Add new shapes to `TOKENS`.
+- Once account and password are filled, 16 lower-case letters (maybe in groups of four) are a Google
+  `App Password` field. A country name in English or Chinese, or its ISO code, is the region. Never earlier:
+  `a@gmail.com----Jordan` keeps `Jordan` as the password. Country names come from `Intl.DisplayNames`.
 - The e-mail regex needs a letter TLD. A looser one read `a@gmail.com----pw` and `a@gmail.com:pw` as one address.
 - ASCII labels need word boundaries; otherwise `user` matches inside `user1` in `1.2.3.4:8080:user1:pass`. They
   also must not follow `:/@_?&-`, so the `user` of `…:8080:user:pass` and the `secret` of `otpauth://…?secret=` are
@@ -163,10 +166,10 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
   list is a title.
 - A line's delimiter is the strongest present: tab, the **longest** dash run (`pass--1` survives inside `----`),
   `——`, `|｜丨`, `;；`, `,，` (CSV quotes respected), `/`, an e-mail glued by `/` or `-`, colon (no space next to
-  a colon, spaces only inside a 2FA key in groups, no URLs, proxies or hosts), whitespace. A run of 2–3 dashes
-  that cuts fewer values than the colons is part of a value: refresh tokens are random base64url, and about 1 in
-  40 holds `--`. `rejoin` puts back what a delimiter cut: an IP and its port column, a date and its time, a 2FA key
-  in groups, a spaced phone number.
+  a colon, spaces only inside a 2FA key in groups or between words like `United States`, no URLs, proxies or
+  hosts), whitespace. A run of 2–3 dashes that cuts fewer values than the colons is part of a value: refresh
+  tokens are random base64url, and about 1 in 40 holds `--`. `rejoin` puts back what a delimiter cut: an IP and
+  its port column, a date and its time, a 2FA key in groups, a spaced phone number.
 - A header row (all cells names, at least two known labels, maybe after `格式：`, in the first three lines) maps
   the columns of the rows below it, so CSV, TSV and Markdown tables work and the header beats the value's shape.
 - Records over several lines: in key-value text, a record's first label (or an account/host label) coming again

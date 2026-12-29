@@ -103,6 +103,32 @@ const TOKENS: Array<[RegExp, string]> = [
 ]
 const tokenLabel = (v: string) => TOKENS.find(([re]) => re.test(v))?.[1]
 
+// A Google app password: 16 lower-case letters, shown in groups of four.
+const APP_PASSWORD = /^[a-z]{4}(?: ?[a-z]{4}){3}$/
+const APP_PASSWORD_LABEL = 'App Password'
+
+let regionNames: { names: Set<string>; codes: Set<string> } | undefined
+
+/** "United States", "美国", "美國", "US", "USA", "UK": a country or region, in English or Chinese, or its code. */
+function isCountry(v: string): boolean {
+  if (!regionNames) {
+    const names = new Set(['usa', 'uk'])
+    const codes = new Set(['UK'])
+    const display = ['en', 'zh', 'zh-Hant'].map((l) => new Intl.DisplayNames([l], { type: 'region' }))
+    for (let a = 65; a <= 90; a++) {
+      for (let b = 65; b <= 90; b++) {
+        const code = String.fromCharCode(a, b)
+        // Unknown codes come back as they are.
+        if (display[0]!.of(code) === code) continue
+        codes.add(code)
+        for (const d of display) names.add(d.of(code)!.toLowerCase())
+      }
+    }
+    regionNames = { names, codes }
+  }
+  return regionNames.codes.has(v) || regionNames.names.has(v.toLowerCase())
+}
+
 function decode(s: string) {
   try {
     return decodeURIComponent(s)
@@ -222,8 +248,13 @@ function assignByShape(rows: Row[]): ParsedEntry {
           break
         }
         default: {
+          // Once the login is filled, a country is its region and 16 letters are its app password.
           const slot = CJK.test(v) ? null : plainSlot(has)
-          slot ? add(slot, v) : left.push(v)
+          if (slot) add(slot, v)
+          else if (!has('region') && isCountry(v)) add('region', v)
+          else if (APP_PASSWORD.test(v)) {
+            values.push({ value: v.replace(/ /g, ''), label: APP_PASSWORD_LABEL, type: 'password' })
+          } else left.push(v)
         }
       }
     }
@@ -455,8 +486,8 @@ function indexLabels() {
     for (const s of spellings(d.label)) learn(s, { role, type: d.type })
   }
   for (const [alias, role] of ALIAS_TO_ROLE) learn(alias, { role, type: ROLE_DEFAULTS[role].type })
-  // The fields a token gets, so a copied card reads back however long the token is.
-  for (const [, label] of TOKENS) learn(norm(label), { type: 'password' })
+  // The secret fields paste makes, so a copied card reads them back as secrets, however long they are.
+  for (const label of [...TOKENS.map(([, l]) => l), APP_PASSWORD_LABEL]) learn(norm(label), { type: 'password' })
 }
 indexLabels()
 
@@ -866,13 +897,17 @@ const AFTER_EMAIL: Splitter = {
 /** What a line can be as a whole, spaces and colons included ("JBSW Y3DP …", "2026-12-12 20:29:04"). */
 const WHOLE = new Set<Kind>(['email', 'url', 'proxy', 'host', 'date', 'totp'])
 
+// Words and nothing else: "United States", an app password in groups.
+const WORDS = /^\p{L}[\p{L}\s.'’&-]*$/u
+
 /**
  * Whether colons may cut the line ("a@b.com:pw:1.2.3.4:8080"). Not "Key: value", a URL or a sentence: spaces may
- * only sit inside a 2FA key written in groups ("a@b.com:pw:abcd efgh …:1//0…").
+ * only sit inside a 2FA key written in groups or between words ("a@b.com:pw:abcd efgh …:1//0…:United States"),
+ * so "1.2.3.4:8080 user1 secret 2026-12-01 10:00" is still cut at its spaces.
  */
 function colonDelimited(line: string): boolean {
   if (!/[:：]/.test(line) || line.includes('://') || /\s[:：]|[:：]\s/.test(line)) return false
-  return line.split(/[:：]/).every((cell) => !/\s/.test(cell) || looksLikeTotp(cell))
+  return line.split(/[:：]/).every((cell) => !/\s/.test(cell) || looksLikeTotp(cell) || WORDS.test(cell))
 }
 
 /** The delimiters a line may use, strongest first. */

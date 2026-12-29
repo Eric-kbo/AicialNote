@@ -25,7 +25,7 @@ deliberately deferred; the owner wants the frontend usable first.
 ### Verified
 
 - Unit tests (`pnpm test`):
-  - 156 for core: format, TOTP against RFC 6238 vectors, smart paste (every delimiter, header rows, CSV/Markdown
+  - 157 for core: format, TOTP against RFC 6238 vectors, smart paste (every delimiter, header rows, CSV/Markdown
     tables, records spread over several lines, proxy shapes, grouped 2FA keys, OAuth tokens, JSON among lines),
     history/trash/readable rules, the note tree (ordering, flattening, depth limits, move/indent/outdent rules),
     page → Markdown/plain text, and the backup
