@@ -1,5 +1,7 @@
 import {
   type DropPosition,
+  flattenPages,
+  isWithin,
   type Note,
   type NoteColor,
   orderAfter,
@@ -7,14 +9,18 @@ import {
   planIndent,
   planMove,
   planOutdent,
+  sectionOf,
+  subtree,
 } from '@aicialnote/core'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useSyncExternalStore } from 'react'
 import { useNoteTree, useVault } from '../../data/vault'
 import { useI18n } from '../../i18n'
 import { getPrefs, setPrefs, toggleIn } from '../../lib/prefs'
+import { useUndo } from '../UndoRedo'
 import { toast } from '../ui/toast'
 import { requestNameFocus } from '../ui-state'
+import { isGone, markGone } from './gone'
 
 // --- which row is being renamed (one at a time, app-wide) ---------------------
 
@@ -45,6 +51,9 @@ export function consumeTitleFocus(id: string) {
   return true
 }
 
+/** Where the app goes when the open page, or a node above it, is deleted. */
+export type Landing = { to: 'page' | 'section'; id: string } | { to: 'notes' }
+
 export function noteTitle(note: Note, t: ReturnType<typeof useI18n>['t']): string {
   if (note.title.trim()) return note.title
   const untitled = {
@@ -61,10 +70,36 @@ export function useNoteCommands() {
   const { actions } = useVault()
   const tree = useNoteTree()
   const navigate = useNavigate()
+  const router = useRouter()
   const { t } = useI18n()
+  const undo = useUndo()
 
   const openPage = (id: string) => void navigate({ to: '/p/$pageId', params: { pageId: id } })
   const openSection = (id: string) => void navigate({ to: '/s/$sectionId', params: { sectionId: id } })
+
+  /**
+   * Where to go when `note` is deleted while it, or a page below it, is open: the next row of the section, else the
+   * row before, else the empty section. A deleted section or notebook goes back to the notebooks. Null when the
+   * open page stays.
+   */
+  const landingFor = (note: Note): Landing | null => {
+    const open = router.state.location.pathname.match(/^\/[ps]\/([^/]+)/)?.[1]
+    if (!tree || !open || !isWithin(tree, open, note.id)) return null
+    const section = sectionOf(tree, note.id)
+    if (note.kind === 'notebook' || note.kind === 'section' || !section) return { to: 'notes' }
+    const doomed = new Set(subtree(tree, note.id).map((n) => n.id))
+    const rows = flattenPages(tree, section.id, new Set(getPrefs().collapsedPages)).filter((r) => !isGone(r.page.id))
+    const i = rows.findIndex((r) => r.page.id === note.id)
+    const next = [...rows.slice(i + 1), ...rows.slice(0, Math.max(0, i)).reverse()].find((r) => !doomed.has(r.page.id))
+    return next ? { to: 'page', id: next.page.id } : { to: 'section', id: section.id }
+  }
+
+  const land = (landing: Landing) => {
+    if (landing.to === 'page') void navigate({ to: '/p/$pageId', params: { pageId: landing.id }, replace: true })
+    else if (landing.to === 'section')
+      void navigate({ to: '/s/$sectionId', params: { sectionId: landing.id }, replace: true })
+    else void navigate({ to: '/notes', replace: true })
+  }
 
   /** Writes a planned move: accounts move by their item's location, everything else by its note file. */
   const apply = async (id: string, plan: { parentId: string | null; order: string }) => {
@@ -160,18 +195,25 @@ export function useNoteCommands() {
       openPage(list.id)
     },
 
-    async remove(note: Note) {
+    /** Deletes a node (and what is below it); when it was open, opens the row next to it. Returns where it went. */
+    async remove(note: Note): Promise<Landing | null> {
       const name = noteTitle(note, t)
+      const landing = landingFor(note)
+      markGone(tree ? subtree(tree, note.id).map((n) => n.id) : [note.id])
+      if (landing) land(landing)
+      // "Undo" in the toast undoes this very step (it brings the ids back from `gone` too).
       if (note.kind === 'account') {
         const deleted = await actions.deleteItem(note.id)
+        const stepId = actions.history.lastId()
         if (deleted)
           toast(t('detail.deleted', { id: deleted.displayId }), {
-            action: { label: t('common.undo'), onClick: () => void actions.restoreItem(deleted) },
+            action: { label: t('common.undo'), onClick: () => void undo.undoStep(stepId) },
           })
-        return
+        return landing
       }
       const removed = await actions.deleteNote(note.id)
-      if (!removed.notes.length) return
+      const stepId = actions.history.lastId()
+      if (!removed.notes.length) return landing
       const n = removed.notes.length - 1
       const message = removed.unfiled.length
         ? t('nb.deletedUnfiled', { name, n: removed.unfiled.length })
@@ -179,19 +221,20 @@ export function useNoteCommands() {
           ? t('nb.deletedN', { name, n })
           : t('nb.deleted', { name })
       toast(message, {
-        action: { label: t('common.undo'), onClick: () => void actions.restoreNotes(removed) },
+        action: { label: t('common.undo'), onClick: () => void undo.undoStep(stepId) },
         duration: removed.unfiled.length ? 9000 : undefined,
       })
+      return landing
     },
 
     /** Takes an account out of the notebooks; it stays in the account list as "unfiled". */
     async unfile(note: Note) {
       const item = tree?.items.get(note.id)
       if (!item?.location) return
-      const location = item.location
       await actions.placeItem(note.id, null)
+      const stepId = actions.history.lastId()
       toast(t('nb.unfiled', { name: noteTitle(note, t) }), {
-        action: { label: t('common.undo'), onClick: () => void actions.placeItem(note.id, location) },
+        action: { label: t('common.undo'), onClick: () => void undo.undoStep(stepId) },
       })
     },
 

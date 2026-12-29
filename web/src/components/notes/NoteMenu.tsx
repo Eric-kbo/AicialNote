@@ -72,7 +72,13 @@ export function NoteMenu(props: {
           <MoreHorizontal />
         </IconButton>
       </MenuTrigger>
-      <MenuContent align="start" onCloseAutoFocus={(e) => e.preventDefault()}>
+      <MenuContent
+        align="start"
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        // React passes events up through the portal, so without this a click on "Delete" reaches the row and opens
+        // the node again (it was just deleted, so: "page not found").
+        onClick={(e) => e.stopPropagation()}
+      >
         {note.kind === 'notebook' && (
           <MenuItem icon={<FolderPlus />} onSelect={() => void cmd.createSection(note.id)}>
             {t('nb.newSection')}

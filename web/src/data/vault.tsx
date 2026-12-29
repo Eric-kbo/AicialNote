@@ -23,6 +23,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { type Connection, connectionKey, VaultDB } from './db'
+import { type Change, type HistoryRecord, type Recorder, type Step, sameVersion, UndoHistory } from './history'
 import { ensureLocalMeta, SyncEngine, type SyncEvent, type SyncStatus } from './sync'
 
 export interface Vault {
@@ -147,155 +148,313 @@ export interface NoteDeletion {
   unfiled: Array<{ id: string; location: NonNullable<Item['location']> }>
 }
 
-function createActions(db: VaultDB, engine: SyncEngine) {
+/** What an undo or redo did. Skipped: records changed elsewhere since, left as they are. */
+export interface UndoOutcome {
+  applied: Change[]
+  skipped: Change[]
+  /** The step as written: undone (`before`) or redone (`after`). */
+  side: 'before' | 'after'
+}
+
+export function createActions(db: VaultDB, engine: SyncEngine, history = new UndoHistory()) {
   const touch = (item: Item) => {
     item.updatedAt = new Date().toISOString()
   }
 
-  return {
-    /** Creates items with consecutive display ids. */
-    async createItems(builders: Array<(item: Item) => void>): Promise<Item[]> {
-      const created = await db.transaction('rw', db.items, db.meta, db.outbox, async () => {
-        const rec = await db.meta.get('meta')
-        if (!rec) throw new Error('vault meta missing')
-        const out: Item[] = []
-        let seq = rec.meta.nextSeq
-        for (const build of builders) {
-          const item = createItem({ seq: seq++ })
-          build(item)
-          await db.items.add(item)
-          await db.outbox.add({ key: `item:${item.id}`, op: 'put' })
-          out.push(item)
-        }
-        await db.meta.put({ ...rec, meta: { ...rec.meta, nextSeq: seq } })
-        await db.outbox.add({ key: 'meta', op: 'put' })
-        return out
-      })
-      engine.schedule()
-      return created
-    },
+  /**
+   * The writing actions. Each records what it wrote into `batch`, or, outside a batch, into an undo step of its own.
+   */
+  function make(batch?: Step) {
+    const step = async <T,>(fn: (record: Recorder) => Promise<T>, opts: { typing?: boolean } = {}): Promise<T> => {
+      const s = batch ?? history.open()
+      const out = await fn(history.recorder(s))
+      if (!batch) history.commit(s, opts)
+      return out
+    }
 
-    async updateItem(id: string, recipe: (draft: Item) => void): Promise<void> {
-      const changed = await db.transaction('rw', db.items, db.outbox, async () => {
-        const item = await db.items.get(id)
-        if (!item) return false
-        const draft = structuredClone(item)
-        recipe(draft)
-        if (JSON.stringify(draft) === JSON.stringify(item)) return false
-        touch(draft)
-        await db.items.put(draft)
-        await db.outbox.add({ key: `item:${id}`, op: 'put' })
-        return true
-      })
-      if (changed) engine.schedule()
-    },
+    const actions = {
+      /** Creates items with consecutive display ids. */
+      createItems: (builders: Array<(item: Item) => void>): Promise<Item[]> =>
+        step(async (record) => {
+          const created = await db.transaction('rw', db.items, db.meta, db.outbox, async () => {
+            const rec = await db.meta.get('meta')
+            if (!rec) throw new Error('vault meta missing')
+            const out: Item[] = []
+            let seq = rec.meta.nextSeq
+            for (const build of builders) {
+              const item = createItem({ seq: seq++ })
+              build(item)
+              await db.items.add(item)
+              await db.outbox.add({ key: `item:${item.id}`, op: 'put' })
+              record('item', item.id, null, item)
+              out.push(item)
+            }
+            await db.meta.put({ ...rec, meta: { ...rec.meta, nextSeq: seq } })
+            await db.outbox.add({ key: 'meta', op: 'put' })
+            return out
+          })
+          engine.schedule()
+          return created
+        }),
 
-    async deleteItem(id: string): Promise<Item | undefined> {
-      const item = await db.transaction('rw', db.items, db.outbox, async () => {
-        const item = await db.items.get(id)
-        if (!item) return undefined
-        await db.items.delete(id)
-        await db.outbox.add({ key: `item:${id}`, op: 'delete', snapshot: item })
-        return item
-      })
-      // Give "Undo" a moment before the delete reaches the drive.
-      engine.schedule(6000)
-      return item
-    },
-
-    async restoreItem(item: Item): Promise<void> {
-      await db.transaction('rw', db.items, db.outbox, async () => {
-        await db.items.put(item)
-        await db.outbox.add({ key: `item:${item.id}`, op: 'put' })
-      })
-      engine.schedule()
-    },
-
-    // --- notes ---------------------------------------------------------------
-
-    async createNote(input: Parameters<typeof createNote>[0]): Promise<Note> {
-      const note = createNote(input)
-      await db.transaction('rw', db.notes, db.outbox, async () => {
-        await db.notes.add(note)
-        await db.outbox.add({ key: `note:${note.id}`, op: 'put' })
-      })
-      engine.schedule()
-      return note
-    },
-
-    /**
-     * `typing` pushes later: a page is saved locally on every pause, but each
-     * push leaves a history/ copy, so a burst of typing becomes one version.
-     */
-    async updateNote(id: string, recipe: (draft: Note) => void, opts: { typing?: boolean } = {}): Promise<void> {
-      const changed = await db.transaction('rw', db.notes, db.outbox, async () => {
-        const note = await db.notes.get(id)
-        if (!note) return false
-        const draft = structuredClone(note)
-        recipe(draft)
-        if (JSON.stringify(draft) === JSON.stringify(note)) return false
-        draft.updatedAt = new Date().toISOString()
-        await db.notes.put(draft)
-        await db.outbox.add({ key: `note:${id}`, op: 'put' })
-        return true
-      })
-      if (changed) engine.schedule(opts.typing ? 4000 : 700)
-    },
-
-    /** Deletes a node and everything below it. Returns the snapshots for Undo. */
-    /**
-     * Deletes a note and everything below it. Accounts inside are never
-     * deleted with it: they lose their location and show up as "unfiled".
-     */
-    async deleteNote(id: string): Promise<NoteDeletion> {
-      const result = await db.transaction('rw', db.notes, db.items, db.outbox, async () => {
-        const tree = buildTree(await db.notes.toArray(), await db.items.toArray())
-        const out: NoteDeletion = { notes: [], unfiled: [] }
-        for (const n of subtree(tree, id)) {
-          if (n.kind === 'account') {
-            const item = await db.items.get(n.id)
-            if (!item?.location) continue
-            out.unfiled.push({ id: item.id, location: item.location })
+      /** `typing` joins a burst of saves while typing into one undo step. */
+      updateItem: (id: string, recipe: (draft: Item) => void, opts: { typing?: boolean } = {}): Promise<void> =>
+        step(async (record) => {
+          const changed = await db.transaction('rw', db.items, db.outbox, async () => {
+            const item = await db.items.get(id)
+            if (!item) return false
             const draft = structuredClone(item)
-            delete draft.location
+            recipe(draft)
+            if (JSON.stringify(draft) === JSON.stringify(item)) return false
             touch(draft)
             await db.items.put(draft)
+            await db.outbox.add({ key: `item:${id}`, op: 'put' })
+            record('item', id, item, draft)
+            return true
+          })
+          if (changed) engine.schedule()
+        }, opts),
+
+      deleteItem: (id: string): Promise<Item | undefined> =>
+        step(async (record) => {
+          const item = await db.transaction('rw', db.items, db.outbox, async () => {
+            const item = await db.items.get(id)
+            if (!item) return undefined
+            await db.items.delete(id)
+            await db.outbox.add({ key: `item:${id}`, op: 'delete', snapshot: item })
+            record('item', id, item, null)
+            return item
+          })
+          // Give "Undo" a moment before the delete reaches the drive.
+          engine.schedule(6000)
+          return item
+        }),
+
+      restoreItem: (item: Item): Promise<void> =>
+        step(async (record) => {
+          await db.transaction('rw', db.items, db.outbox, async () => {
+            const current = (await db.items.get(item.id)) ?? null
+            await db.items.put(item)
             await db.outbox.add({ key: `item:${item.id}`, op: 'put' })
-          } else {
-            await db.notes.delete(n.id)
-            await db.outbox.add({ key: `note:${n.id}`, op: 'delete', snapshot: n })
-            out.notes.push(n)
+            record('item', item.id, current, item)
+          })
+          engine.schedule()
+        }),
+
+      // --- notes -------------------------------------------------------------
+
+      createNote: (input: Parameters<typeof createNote>[0]): Promise<Note> =>
+        step(async (record) => {
+          const note = createNote(input)
+          await db.transaction('rw', db.notes, db.outbox, async () => {
+            await db.notes.add(note)
+            await db.outbox.add({ key: `note:${note.id}`, op: 'put' })
+            record('note', note.id, null, note)
+          })
+          engine.schedule()
+          return note
+        }),
+
+      /**
+       * `typing` pushes later: a page is saved locally on every pause, but each
+       * push leaves a history/ copy, so a burst of typing becomes one version (and one undo step).
+       */
+      updateNote: (id: string, recipe: (draft: Note) => void, opts: { typing?: boolean } = {}): Promise<void> =>
+        step(async (record) => {
+          const changed = await db.transaction('rw', db.notes, db.outbox, async () => {
+            const note = await db.notes.get(id)
+            if (!note) return false
+            const draft = structuredClone(note)
+            recipe(draft)
+            if (JSON.stringify(draft) === JSON.stringify(note)) return false
+            draft.updatedAt = new Date().toISOString()
+            await db.notes.put(draft)
+            await db.outbox.add({ key: `note:${id}`, op: 'put' })
+            record('note', id, note, draft)
+            return true
+          })
+          if (changed) engine.schedule(opts.typing ? 4000 : 700)
+        }, opts),
+
+      /**
+       * Deletes a note and everything below it. Accounts inside are never
+       * deleted with it: they lose their location and show up as "unfiled".
+       */
+      deleteNote: (id: string): Promise<NoteDeletion> =>
+        step(async (record) => {
+          const result = await db.transaction('rw', db.notes, db.items, db.outbox, async () => {
+            const tree = buildTree(await db.notes.toArray(), await db.items.toArray())
+            const out: NoteDeletion = { notes: [], unfiled: [] }
+            for (const n of subtree(tree, id)) {
+              if (n.kind === 'account') {
+                const item = await db.items.get(n.id)
+                if (!item?.location) continue
+                out.unfiled.push({ id: item.id, location: item.location })
+                const draft = structuredClone(item)
+                delete draft.location
+                touch(draft)
+                await db.items.put(draft)
+                await db.outbox.add({ key: `item:${item.id}`, op: 'put' })
+                record('item', item.id, item, draft)
+              } else {
+                await db.notes.delete(n.id)
+                await db.outbox.add({ key: `note:${n.id}`, op: 'delete', snapshot: n })
+                record('note', n.id, n, null)
+                out.notes.push(n)
+              }
+            }
+            return out
+          })
+          engine.schedule(6000)
+          return result
+        }),
+
+      restoreNotes: (deletion: NoteDeletion): Promise<void> =>
+        step(async (record) => {
+          await db.transaction('rw', db.notes, db.items, db.outbox, async () => {
+            for (const n of deletion.notes) {
+              const current = (await db.notes.get(n.id)) ?? null
+              await db.notes.put(n)
+              await db.outbox.add({ key: `note:${n.id}`, op: 'put' })
+              record('note', n.id, current, n)
+            }
+            for (const { id, location } of deletion.unfiled) {
+              const item = await db.items.get(id)
+              // Filed somewhere else in the meantime: leave it there.
+              if (!item || item.location) continue
+              const restored = { ...item, location, updatedAt: new Date().toISOString() }
+              await db.items.put(restored)
+              await db.outbox.add({ key: `item:${id}`, op: 'put' })
+              record('item', id, item, restored)
+            }
+          })
+          engine.schedule()
+        }),
+
+      /** Puts an item into a notebook (or takes it out with `null`). */
+      placeItem: (id: string, location: Item['location'] | null): Promise<void> =>
+        actions.updateItem(id, (d) => {
+          if (location) d.location = location
+          else delete d.location
+        }),
+
+      /**
+       * Writes an import plan (see `planImport`). Replaced records reach history/
+       * through the normal push, exactly like an edit, so nothing is lost.
+       */
+      applyImport: (plan: ImportPlan): Promise<void> =>
+        step(async (record) => {
+          await db.transaction('rw', db.items, db.notes, db.meta, db.outbox, async () => {
+            for (const note of [...plan.addNotes, ...plan.updateNotes]) {
+              record('note', note.id, (await db.notes.get(note.id)) ?? null, note)
+              await db.notes.put(note)
+              await db.outbox.add({ key: `note:${note.id}`, op: 'put' })
+            }
+            for (const item of [...plan.addItems, ...plan.updateItems]) {
+              record('item', item.id, (await db.items.get(item.id)) ?? null, item)
+              await db.items.put(item)
+              await db.outbox.add({ key: `item:${item.id}`, op: 'put' })
+            }
+            const rec = await db.meta.get('meta')
+            if (!rec) throw new Error('vault meta missing')
+            const nextSeq = Math.max(rec.meta.nextSeq, plan.nextSeq)
+            if (nextSeq !== rec.meta.nextSeq || plan.addStatuses.length) {
+              const known = new Set(rec.meta.statuses.map((s) => s.id))
+              const statuses = [...rec.meta.statuses, ...plan.addStatuses.filter((s) => !known.has(s.id))]
+              await db.meta.put({ ...rec, meta: { ...rec.meta, nextSeq, statuses } })
+              await db.outbox.add({ key: 'meta', op: 'put' })
+            }
+          })
+          engine.schedule()
+        }),
+    }
+    return actions
+  }
+
+  /**
+   * Writes one side of a step back: `before` to undo, `after` to redo. A record whose version is no longer the one
+   * the step left (changed in another tab or on another device since) is skipped, never overwritten.
+   */
+  const apply = async (s: Step, side: 'before' | 'after'): Promise<UndoOutcome> => {
+    const changes = [...s.changes.values()]
+    if (side === 'before') changes.reverse()
+    const applied: Change[] = []
+    const skipped: Change[] = []
+    const now = new Date().toISOString()
+    let deletes = false
+    await db.transaction('rw', db.items, db.notes, db.outbox, async () => {
+      for (const c of changes) {
+        const table = c.kind === 'item' ? db.items : db.notes
+        const key = `${c.kind}:${c.id}`
+        const current = ((await table.get(c.id)) ?? null) as HistoryRecord | null
+        const expected = side === 'before' ? c.after : c.before
+        if (!sameVersion(current, expected)) {
+          skipped.push(c)
+          continue
+        }
+        const target = side === 'before' ? c.before : c.after
+        if (!target) {
+          if (current) {
+            await table.delete(c.id)
+            await db.outbox.add({ key, op: 'delete', snapshot: current })
+            deletes = true
           }
+        } else {
+          // A new version: it syncs like an edit, and the next undo / redo compares against it.
+          const written = { ...structuredClone(target), updatedAt: now }
+          await (table as typeof db.items).put(written as Item)
+          await db.outbox.add({ key, op: 'put' })
+          if (side === 'before') c.before = written
+          else c.after = written
+          history.relink(key, target, written, side)
         }
-        return out
-      })
-      engine.schedule(6000)
-      return result
+        applied.push(c)
+      }
+    })
+    engine.schedule(deletes ? 6000 : undefined)
+    return { applied, skipped, side }
+  }
+
+  const actions = make()
+  return {
+    ...actions,
+    history,
+
+    /** Several actions as one undo step: a bulk operation undoes in one go. */
+    async batch<T>(fn: (a: ReturnType<typeof make>) => Promise<T>): Promise<T> {
+      const s = history.open()
+      try {
+        return await fn(make(s))
+      } finally {
+        history.commit(s)
+      }
     },
 
-    async restoreNotes(deletion: NoteDeletion): Promise<void> {
-      await db.transaction('rw', db.notes, db.items, db.outbox, async () => {
-        for (const n of deletion.notes) {
-          await db.notes.put(n)
-          await db.outbox.add({ key: `note:${n.id}`, op: 'put' })
-        }
-        for (const { id, location } of deletion.unfiled) {
-          const item = await db.items.get(id)
-          // Filed somewhere else in the meantime: leave it there.
-          if (!item || item.location) continue
-          await db.items.put({ ...item, location, updatedAt: new Date().toISOString() })
-          await db.outbox.add({ key: `item:${id}`, op: 'put' })
-        }
-      })
-      engine.schedule()
+    async undo(): Promise<UndoOutcome | null> {
+      const s = history.takeUndo()
+      if (!s) return null
+      const outcome = await apply(s, 'before')
+      history.pushRedo(s)
+      return outcome
     },
 
-    /** Puts an item into a notebook (or takes it out with `null`). */
-    async placeItem(id: string, location: Item['location'] | null): Promise<void> {
-      await this.updateItem(id, (d) => {
-        if (location) d.location = location
-        else delete d.location
-      })
+    async redo(): Promise<UndoOutcome | null> {
+      const s = history.takeRedo()
+      if (!s) return null
+      const outcome = await apply(s, 'after')
+      history.pushUndo(s)
+      return outcome
+    },
+
+    /**
+     * Undoes one step (a toast's "Undo"). The latest step undoes like Ctrl+Z, so it can be redone; an older one
+     * is undone on its own and leaves the history.
+     */
+    async undoStep(id: number | undefined): Promise<UndoOutcome | null> {
+      if (id === undefined) return null
+      if (history.isTop(id)) return this.undo()
+      const s = history.take(id)
+      return s ? apply(s, 'before') : null
     },
 
     // --- export / import -------------------------------------------------------
@@ -307,33 +466,6 @@ function createActions(db: VaultDB, engine: SyncEngine) {
         if (!rec) throw new Error('vault meta missing')
         return { meta: rec.meta, items: await db.items.toArray(), notes: await db.notes.toArray() }
       })
-    },
-
-    /**
-     * Writes an import plan (see `planImport`). Replaced records reach history/
-     * through the normal push, exactly like an edit, so nothing is lost.
-     */
-    async applyImport(plan: ImportPlan): Promise<void> {
-      await db.transaction('rw', db.items, db.notes, db.meta, db.outbox, async () => {
-        for (const note of [...plan.addNotes, ...plan.updateNotes]) {
-          await db.notes.put(note)
-          await db.outbox.add({ key: `note:${note.id}`, op: 'put' })
-        }
-        for (const item of [...plan.addItems, ...plan.updateItems]) {
-          await db.items.put(item)
-          await db.outbox.add({ key: `item:${item.id}`, op: 'put' })
-        }
-        const rec = await db.meta.get('meta')
-        if (!rec) throw new Error('vault meta missing')
-        const nextSeq = Math.max(rec.meta.nextSeq, plan.nextSeq)
-        if (nextSeq !== rec.meta.nextSeq || plan.addStatuses.length) {
-          const known = new Set(rec.meta.statuses.map((s) => s.id))
-          const statuses = [...rec.meta.statuses, ...plan.addStatuses.filter((s) => !known.has(s.id))]
-          await db.meta.put({ ...rec, meta: { ...rec.meta, nextSeq, statuses } })
-          await db.outbox.add({ key: 'meta', op: 'put' })
-        }
-      })
-      engine.schedule()
     },
 
     syncNow() {

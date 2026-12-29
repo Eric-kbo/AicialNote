@@ -21,7 +21,18 @@ describe('parsePaste', () => {
     expect(e.rest).toContain('温馨提示 首次登录后请注意')
     expect(e.rest).toContain('https://docs.qq.com/doc/abc')
     expect(guessTemplate(e)).toBe('google')
-    expect(guessName(e)).toBe('linda.russo.demo')
+    // the whole address: it is what the owner looks for
+    expect(guessName(e)).toBe('linda.russo.demo@gmail.com')
+  })
+
+  it('does not take the colon of a link for a label', () => {
+    const e = parsePaste('账号 a1@gmail.com 密码 Pw1 温馨提示 首次登录\n教程 https://docs.example.com/guide')
+      .entries[0]!
+    expect(Object.fromEntries(e.values.map((v) => [v.role, v.value]))).toEqual({
+      account: 'a1@gmail.com',
+      password: 'Pw1',
+    })
+    expect(e.rest).toContain('教程 https://docs.example.com/guide')
   })
 
   it('parses labels with colons', () => {
@@ -709,13 +720,30 @@ describe('parsePaste: bulk lists and common formats', () => {
       const app = { label: 'App Password', value: 'abcdefghijklmnop', type: 'password' }
       const e = parsePaste('a1@gmail.com----pw1----abcd efgh ijkl mnop').entries[0]!
       expect(e.values.at(-1)).toEqual(app)
-      // a copied card keeps it a secret
-      expect(parsePaste(cardToText(entryToCard(e, 'google', 'zh'))).entries[0]!.values.at(-1)).toEqual(app)
+      // a copied card keeps it a secret, under the label the card shows
+      expect(parsePaste(cardToText(entryToCard(e, 'google', 'zh'))).entries[0]!.values.at(-1)).toEqual({
+        ...app,
+        label: '应用专用密码',
+      })
       // a country in English or Chinese, or its code, once the login is filled
       expect(table('a1@gmail.com----pw1----美国').rows[0]).toMatchObject({ region: '美国' })
       expect(table('a1@gmail.com----pw1----r1@outlook.com----US').rows[0]).toMatchObject({ region: 'US' })
       // a word that could be a country is still the password when the password is missing
       expect(table('a1@gmail.com----Jordan').rows[0]).toEqual({ account: 'a1@gmail.com', password: 'Jordan' })
+    })
+
+    it('names the secret fields in the language of the card', () => {
+      const e = parsePaste(`a1@gmail.com----pw1----abcd efgh ijkl mnop----${REFRESH}`).entries[0]!
+      const labels = (locale: string) => entryToCard(e, 'google', locale).fields.map((f) => f.label)
+      expect(labels('zh')).toEqual(['邮箱', '密码', '应用专用密码', '刷新令牌'])
+      expect(labels('en')).toEqual(['Email', 'Password', 'App Password', 'Refresh Token'])
+      const gh = parsePaste(`demo-dev01----pw1----${GITHUB}`).entries[0]!
+      expect(entryToCard(gh, 'website', 'zh').fields.at(-1)).toMatchObject({ label: '令牌', type: 'password' })
+      // the English spelling still reads back as a secret
+      expect(parsePaste('Email: a1@gmail.com\nRefresh Token: x1\n令牌: x2').entries[0]!.values.slice(1)).toEqual([
+        { label: 'Refresh Token', value: 'x1', type: 'password' },
+        { label: '令牌', value: 'x2', type: 'password' },
+      ])
     })
 
     it('keeps "--" inside a token when the line is cut at colons', () => {
@@ -741,7 +769,7 @@ describe('parsePaste: bulk lists and common formats', () => {
       const e = parsePaste(`a1@gmail.com----pw1----${long}`).entries[0]!
       const back = parsePaste(cardToText(entryToCard(e, 'google', 'zh'))).entries[0]!
       expect(back.rest).toBe('')
-      expect(back.values.at(-1)).toEqual({ label: 'Refresh Token', value: long, type: 'password' })
+      expect(back.values.at(-1)).toEqual({ label: '刷新令牌', value: long, type: 'password' })
       // A label that names a token or a secret makes its value one, whatever it looks like.
       expect(
         parsePaste('access_token: opaque-value-1\nclient_secret: opaque-value-2\ntoken_type: Bearer').entries[0]!

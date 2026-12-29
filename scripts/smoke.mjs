@@ -63,8 +63,10 @@ try {
     await page.keyboard.press('Control+Enter')
     await page.waitForURL(/\/i\//)
     await page.getByText('smoke.test@gmail.com').waitFor()
-    assert.equal(await page.locator('input[placeholder="未命名"]').inputValue(), 'smoke.test')
-    assert.equal(await page.locator('textarea').last().inputValue(), '温馨提示 仅限测试使用')
+    assert.equal(await page.locator('input[placeholder="未命名"]').inputValue(), 'smoke.test@gmail.com')
+    // what paste couldn't place sits in the card's notes, not in the ID's
+    await page.locator('[data-card-notes]').getByText('温馨提示 仅限测试使用').waitFor()
+    assert.equal(await page.locator('textarea').last().inputValue(), '')
   })
 
   const id = page.url().split('/i/')[1]
@@ -164,7 +166,7 @@ try {
     await page.getByRole('button', { name: '更多' }).first().click()
     await page.getByRole('menuitem', { name: '删除此 ID' }).click()
     await page.waitForURL(`${base}/`)
-    await page.getByRole('button', { name: '撤销' }).click()
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
     await page.getByRole('row').filter({ hasText: 'smoke.test' }).waitFor()
 
     await page.getByRole('row').filter({ hasText: 'smoke.test' }).click()
@@ -242,6 +244,9 @@ try {
     await page.getByText('已创建 2 个 ID').waitFor()
     await page.keyboard.press('Escape')
     await page.waitForURL(`${base}/`)
+    // The list renders a moment after the route changes.
+    const deadline = Date.now() + 5000
+    while ((await page.getByRole('row').count()) !== before + 2 && Date.now() < deadline) await page.waitForTimeout(100)
     assert.equal(await page.getByRole('row').count(), before + 2)
   })
 
@@ -294,6 +299,142 @@ try {
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     await page.waitForURL(`${base}/`)
+  })
+
+  let blankId
+  await step('a card pasted into an unnamed ID names it after the e-mail', async () => {
+    await page.getByRole('button', { name: /^新建\s*N$/ }).click()
+    await page.locator('[data-card-templates]').waitFor()
+    blankId = new URL(page.url()).pathname.split('/').pop()
+    await page.getByRole('button', { name: '粘贴为卡片' }).click()
+    await page.locator('[role="dialog"] textarea').fill('blank.paste@gmail.com----Pw!blank1')
+    await page.getByRole('button', { name: /添加卡片/ }).click()
+    await page.waitForFunction(
+      () => document.querySelector('input[placeholder="未命名"]')?.value === 'blank.paste@gmail.com',
+      null,
+      { timeout: 5000 },
+    )
+  })
+
+  /** The item as on the drive, once `check` holds. */
+  const onDrive = async (id, check, what) => {
+    const deadline = Date.now() + 15_000
+    while (Date.now() < deadline) {
+      const text = await readFile(`items/${id}.json`)
+      const item = text && JSON.parse(text)
+      if (item && check(item)) return item
+      await page.waitForTimeout(200)
+    }
+    assert.fail(what)
+  }
+
+  await step('card notes: none until added from the card menu, then saved; emptied, they go away', async () => {
+    const card = page.locator('[data-card]').first()
+    assert.equal(await card.locator('[data-card-notes]').count(), 0, 'no empty notes box')
+    await card.locator('header').getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('menuitem', { name: '添加备注' }).click()
+    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-card-notes-editor'))
+    await page.keyboard.type('冒烟备注 ')
+    await page.keyboard.press('Control+b')
+    await page.keyboard.type('加粗')
+    await page.locator('input[placeholder="未命名"]').click()
+    const saved = await onDrive(blankId, (i) => JSON.stringify(i.cards[0].notes ?? '').includes('加粗'), 'not saved')
+    assert.ok(JSON.stringify(saved.cards[0].notes).includes('"bold"'), 'rich text kept')
+    // with notes, the menu doesn't offer to add them again
+    await card.locator('header').getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('menuitem', { name: '添加字段' }).waitFor()
+    assert.equal(await page.getByRole('menuitem', { name: '添加备注' }).count(), 0)
+    await page.keyboard.press('Escape')
+
+    await card.locator('[data-card-notes-editor]').click()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Delete')
+    await page.locator('input[placeholder="未命名"]').click()
+    await card.locator('[data-card-notes]').waitFor({ state: 'detached' })
+    await onDrive(blankId, (i) => !('notes' in i.cards[0]), 'empty notes kept')
+  })
+
+  await step('several records pasted on an ID can become cards of it', async () => {
+    const before = await page.locator('[data-card]').count()
+    await page.getByRole('button', { name: '粘贴为卡片' }).click()
+    const dialog = page.locator('[role="dialog"]')
+    await dialog.locator('textarea').fill('c1.card@gmail.com----Pw1\nc2.card@gmail.com----Pw2')
+    // several records: new IDs, unless switched
+    await dialog.getByRole('button', { name: /创建 2 个/ }).waitFor()
+    await dialog.locator('[data-paste-target="card"]').click()
+    await dialog.getByRole('button', { name: /添加 2 张卡片/ }).click()
+    await page.getByText('已添加 2 张卡片').waitFor()
+    assert.equal(await page.locator('[data-card]').count(), before + 2)
+    await onDrive(blankId, (i) => i.cards.length === before + 2, 'cards not written')
+    await page.keyboard.press('Escape')
+    await page.waitForURL(`${base}/`)
+  })
+
+  await step('Ctrl+Z undoes the last change, Ctrl+Shift+Z and the top bar redo and undo it', async () => {
+    await page.getByRole('row').getByText('Linda Russo', { exact: true }).click()
+    await page.waitForURL(/\/i\//)
+    const status = page.locator('article button').filter({ hasText: /^(正常|准备中|异常|封禁|停用)$/ })
+    const before = (await status.textContent()).trim()
+    const other = before === '封禁' ? '正常' : '封禁'
+    await status.click()
+    await page.getByRole('menuitemradio', { name: other }).click()
+    await status.filter({ hasText: other }).waitFor()
+    await page.keyboard.press('Control+z')
+    await page.getByText('已撤销：Linda Russo').waitFor()
+    await status.filter({ hasText: before }).waitFor()
+    await page.keyboard.press('Control+Shift+z')
+    await status.filter({ hasText: other }).waitFor()
+    await page.locator('[data-undo]').click()
+    await status.filter({ hasText: before }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.waitForURL(`${base}/`)
+  })
+
+  await step('undoing "new ID" while it is open goes back to the list, not to "not found"', async () => {
+    await page.getByRole('button', { name: /^新建\s*N$/ }).click()
+    await page.locator('[data-card-templates]').waitFor()
+    await page.evaluate(() => document.activeElement?.blur())
+    await page.keyboard.press('Control+z')
+    await page.waitForURL(`${base}/`)
+    await page.waitForTimeout(300)
+    assert.equal(await page.getByText('这个 ID 不存在').count(), 0)
+    // and it can be redone
+    await page.keyboard.press('Control+Shift+z')
+    await page.getByText(/^已重做：/).waitFor()
+  })
+
+  const listRow = (name) => page.getByRole('row').filter({ hasText: name })
+  const bulkBar = page.locator('[data-bulk-bar]')
+
+  await step('bulk: checkbox and Shift+click select, a status change undoes in one step', async () => {
+    await listRow('b1@gmail.com').locator('[data-select]').click()
+    await listRow('b3@gmail.com').click({ modifiers: ['Shift'] })
+    await bulkBar.getByText('已选 3 个').waitFor()
+    await bulkBar.getByRole('button', { name: /改状态/ }).click()
+    await page.getByRole('menuitem', { name: '封禁' }).click()
+    await page.getByText('已将 3 个 ID 改为「封禁」').waitFor()
+    for (const n of ['b1', 'b2', 'b3']) await listRow(`${n}@gmail.com`).filter({ hasText: '封禁' }).waitFor()
+    await page.evaluate(() => document.activeElement?.blur())
+    await page.keyboard.press('Control+z')
+    await page.getByText('已撤销：3 项改动').waitFor()
+    for (const n of ['b1', 'b2', 'b3']) await listRow(`${n}@gmail.com`).filter({ hasText: '正常' }).waitFor()
+    await page.keyboard.press('Escape')
+    await bulkBar.waitFor({ state: 'detached' })
+  })
+
+  await step('bulk: Ctrl+click select, copy as lines, delete, and the toast brings them back', async () => {
+    await listRow('b1@gmail.com').click({ modifiers: ['Control'] })
+    await listRow('b2@gmail.com').click({ modifiers: ['Control'] })
+    await bulkBar.getByText('已选 2 个').waitFor()
+    await bulkBar.getByRole('button', { name: '复制' }).click()
+    const lines = (await page.evaluate(() => navigator.clipboard.readText())).split(/\r?\n/).sort()
+    assert.deepEqual(lines, ['b1@gmail.com----p1', 'b2@gmail.com----p2'])
+    await bulkBar.locator('[data-bulk-delete]').click()
+    await page.getByText('已删除 2 个 ID').waitFor()
+    await listRow('b1@gmail.com').waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    await listRow('b1@gmail.com').waitFor()
+    await listRow('b2@gmail.com').waitFor()
   })
 
   // --- notebooks ---------------------------------------------------------------
@@ -475,7 +616,7 @@ try {
     const listNote = (await noteFiles()).find((n) => n.id === listId)
     assert.equal(listNote?.kind, 'accountList')
     const filed = (await itemFiles()).filter((i) => i.location?.parentId === listId)
-    assert.deepEqual(filed.map((i) => i.name).sort(), ['list1', 'list2'])
+    assert.deepEqual(filed.map((i) => i.name).sort(), ['list1@gmail.com', 'list2@gmail.com'])
   })
 
   let loneId
@@ -528,13 +669,44 @@ try {
     await page.waitForTimeout(7000)
     await waitSynced()
     const items = await itemFiles()
-    const mine = items.filter((i) => ['list1', 'list2', '单独账号'].includes(i.name))
+    const mine = items.filter((i) => ['list1@gmail.com', 'list2@gmail.com', '单独账号'].includes(i.name))
     assert.equal(mine.length, 3, 'accounts still exist')
     assert.ok(
       mine.every((i) => !i.location),
       'and are unfiled',
     )
     assert.ok(!(await noteFiles()).some((n) => n.id === listId), 'list note removed')
+  })
+
+  await step('deleting the open account opens the next row, never "page not found"', async () => {
+    await page.locator('[data-note-row="section"]', { hasText: '登录账号' }).click()
+    const make = async (name) => {
+      await newMenu('新建账号')
+      await page.waitForFunction(() => document.activeElement?.hasAttribute('data-item-name'))
+      await page.keyboard.type(name)
+      await page.keyboard.press('Enter')
+      return page.url().split('/p/')[1]
+    }
+    const first = await make('删除测试一')
+    const second = await make('删除测试二')
+    const third = await make('删除测试三')
+    const missing = () => page.getByText('这个页面不存在').count()
+
+    // from the account's own menu: the next row opens
+    await page.locator(`[data-page-row="${second}"]`).click()
+    await page.waitForURL(new RegExp(second))
+    await page.getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('menuitem', { name: '删除此 ID' }).click()
+    await page.waitForURL(new RegExp(third))
+    await page.waitForTimeout(400)
+    assert.equal(await missing(), 0, 'after deleting from the detail menu')
+
+    // from the row's menu, on the last row: the row before opens
+    await page.locator(`[data-page-row="${third}"]`).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '删除账号' }).click()
+    await page.waitForURL(new RegExp(first))
+    await page.waitForTimeout(400)
+    assert.equal(await missing(), 0, 'after deleting from the row menu')
   })
 
   // --- local folder ------------------------------------------------------------

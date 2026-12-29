@@ -186,3 +186,22 @@ constraint.
 - **Not done yet:** right-to-left layouts. `<html dir>` is already set, but the components still use physical
   Tailwind classes (`ml-`, `pr-`, `left-`). Switch them to logical ones (`ms-`, `pe-`, `start-`) before shipping
   Arabic, Hebrew or Persian. Smart paste still only recognises Chinese and English labels.
+
+## D18. Undo and redo: snapshots at the data layer, per tab (2026-12-29)
+
+- **What:** Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) and the ← → buttons in the top bar step back and forth through every
+  change made in the tab: fields, cards, card notes, status and tags, deletes, moves, notebook pages, imports and
+  bulk operations. A text field or a page being typed in keeps its own undo for its text.
+- **How:** every writing action in `web/src/data/vault.tsx` records the records it wrote, as they were before and
+  after (`web/src/data/history.ts`). One action is one step; `actions.batch()` makes several actions one step (bulk
+  operations). Saves while typing (`typing: true`) within a few seconds join one step. Undo writes the "before"
+  back as a new version through the outbox, so it syncs, leaves a `history/` copy, and a re-deleted ID goes to
+  `trash/` like any other change. Nothing is lost by undoing.
+- **Conflicts:** before writing, undo checks that the record is still the version the step left (`updatedAt`). If
+  another tab or device changed it since, that record is skipped and the toast says so. Undo never overwrites a
+  newer change.
+- **Scope:** the history lives in memory, per tab, at most 100 steps, and a reload clears it. **Rejected:** keeping
+  it in IndexedDB (a stale step after days is more surprise than help), inverse operations per action (every new
+  action would need its own, and one missed would be a silent hole), and rolling back from `history/` on the drive
+  (slow, and per file rather than per action).
+- The toast "Undo" buttons undo exactly the step they report (`undoStep`), even if other steps came after it.

@@ -25,6 +25,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CardView } from '../components/CardView'
 import { StatusDot, TemplateIcon } from '../components/icons'
 import { noteTitle } from '../components/notes/commands'
+import { useUndo } from '../components/UndoRedo'
 import { Button, IconButton } from '../components/ui/button'
 import {
   Menu,
@@ -71,12 +72,13 @@ export function Detail({
   item,
   meta,
   embedded,
-  onDeleted,
+  onDelete,
 }: {
   item: Item
   meta: VaultMeta
   embedded?: boolean
-  onDeleted?: () => void
+  /** Deletes the ID instead of the default (delete, back to the list). The notebook opens the next row. */
+  onDelete?: () => void
 }) {
   const { t, locale } = useI18n()
   const { actions } = useVault()
@@ -88,12 +90,14 @@ export function Detail({
   const [autoEditCard, setAutoEditCard] = useState<string | null>(null)
   const [copiedAll, setCopiedAll] = useState(false)
 
-  const update = (recipe: (d: Item) => void) => void actions.updateItem(item.id, recipe)
-  const updateCard = (cardId: string, recipe: (c: Card) => void) =>
+  const undo = useUndo()
+  const update = (recipe: (d: Item) => void, opts?: { typing?: boolean }) =>
+    void actions.updateItem(item.id, recipe, opts)
+  const updateCard = (cardId: string, recipe: (c: Card) => void, opts?: { typing?: boolean }) =>
     update((d) => {
       const c = d.cards.find((x) => x.id === cardId)
       if (c) recipe(c)
-    })
+    }, opts)
 
   // prev / next in list order (falls back to all items when the list wasn't opened)
   const order = visibleIds.length
@@ -126,18 +130,13 @@ export function Detail({
     setAutoEditCard(card.id)
   }
 
-  const removeCard = (card: Card, index: number) => {
-    update((d) => {
+  const removeCard = async (card: Card) => {
+    await actions.updateItem(item.id, (d) => {
       d.cards = d.cards.filter((c) => c.id !== card.id)
     })
+    const stepId = actions.history.lastId()
     toast(t('card.deleted', { name: card.title }), {
-      action: {
-        label: t('common.undo'),
-        onClick: () =>
-          update((d) => {
-            d.cards.splice(Math.min(index, d.cards.length), 0, card)
-          }),
-      },
+      action: { label: t('common.undo'), onClick: () => void undo.undoStep(stepId) },
     })
   }
 
@@ -148,12 +147,13 @@ export function Detail({
     })
 
   const remove = async () => {
+    if (onDelete) return onDelete()
     const deleted = await actions.deleteItem(item.id)
-    if (onDeleted) onDeleted()
-    else void navigate({ to: '/' })
+    const stepId = actions.history.lastId()
+    void navigate({ to: '/' })
     if (deleted)
       toast(t('detail.deleted', { id: deleted.displayId }), {
-        action: { label: t('common.undo'), onClick: () => void actions.restoreItem(deleted) },
+        action: { label: t('common.undo'), onClick: () => void undo.undoStep(stepId) },
       })
   }
 
@@ -263,8 +263,8 @@ export function Detail({
               index={i}
               count={item.cards.length}
               autoEdit={autoEditCard === card.id}
-              onChange={(recipe) => updateCard(card.id, recipe)}
-              onDelete={() => removeCard(card, i)}
+              onChange={(recipe, opts) => updateCard(card.id, recipe, opts)}
+              onDelete={() => void removeCard(card)}
               onMove={(delta) => moveCard(i, delta)}
             />
           ))}
@@ -331,7 +331,7 @@ export function Detail({
         {/* notes */}
         <section className="mt-10">
           <h2 className="mb-2 text-xs font-medium tracking-wide text-fg-3 uppercase">{t('detail.notes')}</h2>
-          <Notes value={item.notes} onCommit={(notes) => update((d) => void (d.notes = notes))} />
+          <Notes value={item.notes} onCommit={(notes) => update((d) => void (d.notes = notes), { typing: true })} />
         </section>
 
         <footer className="mt-10 flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-4 text-xs text-fg-3">

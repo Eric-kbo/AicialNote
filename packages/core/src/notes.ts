@@ -1,8 +1,13 @@
 import { generateKeyBetween } from 'fractional-indexing'
 import { z } from 'zod'
+import { docSchema, docToMarkdown, docToText, emptyDoc, type NoteDoc } from './doc'
 import { fileStrings, pick } from './i18n'
 import { ulid } from './ids'
+import { primaryValue } from './item'
 import { FORMAT_VERSION, formatTag, type Item, parseWith } from './schema'
+
+// Rich text lives in doc.ts (cards use it too); it is part of this module's API.
+export { docSchema, docToMarkdown, docToText, emptyDoc, isEmptyDoc, type NoteDoc, textToDoc } from './doc'
 
 /**
  * Notebooks, sections and pages (OneNote-style). See docs/data-format.md.
@@ -40,16 +45,6 @@ export type NoteColor = (typeof NOTE_COLORS)[number]
 /** Page, subpage, sub-subpage. */
 export const MAX_PAGE_DEPTH = 3
 
-/**
- * Rich text, stored as a ProseMirror / Tiptap JSON document. Kept loose on
- * purpose: unknown node types survive a round trip.
- */
-export const docSchema = z.looseObject({
-  type: z.literal('doc'),
-  content: z.array(z.looseObject({ type: z.string() })).optional(),
-})
-export type NoteDoc = z.infer<typeof docSchema>
-
 export const noteSchema = z.looseObject({
   format: formatTag(NOTE_FORMAT, 'onlynote.note'),
   formatVersion: z.number().int().min(1),
@@ -71,10 +66,6 @@ export type NoteFile = z.infer<typeof noteSchema>
 // A mapped type rather than Omit<>: Omit on a loose (index-signature) type turns every key into `unknown`.
 export type Note = { [K in keyof NoteFile]: K extends 'kind' ? NoteKind : NoteFile[K] }
 
-export function emptyDoc(): NoteDoc {
-  return { type: 'doc', content: [{ type: 'paragraph' }] }
-}
-
 /** The tree node for a placed item, or null when the item isn't in any notebook. */
 export function accountNode(item: Item): Note | null {
   if (!item.location) return null
@@ -85,7 +76,8 @@ export function accountNode(item: Item): Note | null {
     kind: 'account',
     parentId: item.location.parentId,
     order: item.location.order,
-    title: item.name || item.displayId,
+    // Unnamed: its e-mail or other main value, which is what the owner looks for. The ID number is the last resort.
+    title: item.name || primaryValue(item) || item.displayId,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   }
@@ -266,149 +258,9 @@ export function isWithin(tree: NoteTree, id: string, ancestorId: string): boolea
   return ancestors(tree, id).some((a) => a.id === ancestorId)
 }
 
-// --- text ----------------------------------------------------------------------
-
-interface PMNode {
-  type: string
-  text?: string
-  attrs?: Record<string, unknown>
-  marks?: Array<{ type: string; attrs?: Record<string, unknown> }>
-  content?: PMNode[]
-}
-
-const BLOCKS = new Set([
-  'paragraph',
-  'heading',
-  'blockquote',
-  'codeBlock',
-  'listItem',
-  'taskItem',
-  'tableRow',
-  'horizontalRule',
-])
-
-/** Plain text of a page body, one line per block. Used for search and previews. */
-export function docToText(doc: NoteDoc | undefined): string {
-  if (!doc) return ''
-  const out: string[] = []
-  let line = ''
-  const flush = () => {
-    if (line.trim()) out.push(line.trim())
-    line = ''
-  }
-  const walk = (n: PMNode) => {
-    if (n.type === 'text') line += n.text ?? ''
-    else if (n.type === 'hardBreak') line += ' '
-    else if (n.type === 'tableCell' || n.type === 'tableHeader') {
-      for (const c of n.content ?? []) walk(c)
-      line += '  '
-      return
-    }
-    for (const c of n.content ?? []) walk(c)
-    if (BLOCKS.has(n.type)) flush()
-  }
-  walk(doc as PMNode)
-  flush()
-  return out.join('\n')
-}
-
 /** Lower-cased search haystack for a note. */
 export function noteSearchText(note: Note): string {
   return `${note.title}\n${docToText(note.content)}`.toLowerCase()
-}
-
-function escapeMd(s: string) {
-  return s.replace(/([\\`*_[\]#|<>])/g, '\\$1')
-}
-
-function inlineMd(nodes: PMNode[] | undefined): string {
-  let out = ''
-  for (const n of nodes ?? []) {
-    if (n.type === 'hardBreak') {
-      out += '  \n'
-      continue
-    }
-    if (n.type !== 'text') {
-      out += inlineMd(n.content)
-      continue
-    }
-    const marks = new Set((n.marks ?? []).map((m) => m.type))
-    if (marks.has('code')) {
-      out += `\`${n.text ?? ''}\``
-      continue
-    }
-    let t = escapeMd(n.text ?? '')
-    if (marks.has('bold')) t = `**${t}**`
-    if (marks.has('italic')) t = `*${t}*`
-    if (marks.has('strike')) t = `~~${t}~~`
-    if (marks.has('highlight')) t = `==${t}==`
-    const link = n.marks?.find((m) => m.type === 'link')
-    if (link && typeof link.attrs?.href === 'string') t = `[${t}](${link.attrs.href})`
-    out += t
-  }
-  return out
-}
-
-function blockMd(n: PMNode, indent: string): string[] {
-  const kids = n.content ?? []
-  switch (n.type) {
-    case 'paragraph':
-      return [indent + inlineMd(kids)]
-    case 'heading': {
-      const level = Math.min(6, Math.max(1, Number(n.attrs?.level) || 1))
-      return [`${indent}${'#'.repeat(level + 1)} ${inlineMd(kids)}`]
-    }
-    case 'blockquote':
-      return kids.flatMap((c) => blockMd(c, indent)).map((l) => `> ${l}`)
-    case 'codeBlock': {
-      const lang = typeof n.attrs?.language === 'string' ? n.attrs.language : ''
-      const text = kids.map((c) => c.text ?? '').join('')
-      return [`${indent}\`\`\`${lang}`, ...text.split('\n').map((l) => indent + l), `${indent}\`\`\``]
-    }
-    case 'horizontalRule':
-      return [`${indent}---`]
-    case 'bulletList':
-    case 'orderedList':
-    case 'taskList':
-      return kids.flatMap((item, i) => {
-        const marker =
-          n.type === 'orderedList'
-            ? `${i + 1}. `
-            : n.type === 'taskList'
-              ? `- [${item.attrs?.checked ? 'x' : ' '}] `
-              : '- '
-        const [first = '', ...rest] = (item.content ?? []).flatMap((c, j) =>
-          blockMd(c, j === 0 ? '' : `${indent}${' '.repeat(marker.length)}`),
-        )
-        return [`${indent}${marker}${first.trimStart()}`, ...rest]
-      })
-    case 'table': {
-      const rows = kids.map((row) =>
-        (row.content ?? []).map((cell) =>
-          (cell.content ?? [])
-            .map((p) => inlineMd(p.content))
-            .join(' ')
-            .replace(/\|/g, '\\|'),
-        ),
-      )
-      if (!rows.length) return []
-      const width = Math.max(...rows.map((r) => r.length))
-      const line = (r: string[]) => `${indent}| ${Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ')} |`
-      return [line(rows[0]!), `${indent}|${' --- |'.repeat(width)}`, ...rows.slice(1).map(line)]
-    }
-    default:
-      return kids.length ? kids.flatMap((c) => blockMd(c, indent)) : []
-  }
-}
-
-/** Markdown rendering of a page body. Headings start at `##` (the title is `#`). */
-export function docToMarkdown(doc: NoteDoc | undefined): string {
-  if (!doc) return ''
-  const blocks = ((doc as PMNode).content ?? []).map((b) => blockMd(b, '').join('\n'))
-  return blocks
-    .filter((b, i) => b.trim() || (i > 0 && blocks[i - 1]?.trim()))
-    .join('\n\n')
-    .trim()
 }
 
 export function readableNoteFileName(note: Note): string {

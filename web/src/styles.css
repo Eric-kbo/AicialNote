@@ -381,3 +381,22 @@
 .note-content .ProseMirror-gapcursor::after {
   border-top-color: var(--fg);
 }
+
+/* Notes under a card's fields: the size of the field values, not of a page. */
+.note-content.card-notes {
+  min-height: 22px;
+  font-size: 13.5px;
+  line-height: 22px;
+  color: var(--fg-2);
+}
+.note-content.card-notes > * + * {
+  margin-top: 2px;
+}
+.note-content.card-notes h1,
+.note-content.card-notes h2,
+.note-content.card-notes h3 {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--fg);
+}

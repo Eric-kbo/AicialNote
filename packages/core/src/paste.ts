@@ -1,3 +1,4 @@
+import { textToDoc } from './doc'
 import { LOCALES, type Localized, pick } from './i18n'
 import { DRIVE_TRANSLATIONS } from './locales'
 import type { Card, FieldRole, FieldType } from './schema'
@@ -106,6 +107,22 @@ const tokenLabel = (v: string) => TOKENS.find(([re]) => re.test(v))?.[1]
 // A Google app password: 16 lower-case letters, shown in groups of four.
 const APP_PASSWORD = /^[a-z]{4}(?: ?[a-z]{4}){3}$/
 const APP_PASSWORD_LABEL = 'App Password'
+
+/**
+ * What the secret fields above are called on a card. A parsed value carries the English spelling; `entryToCard`
+ * writes the one of the card's language, and both read back as secrets.
+ */
+const SECRET_FIELD_LABELS: Record<string, Localized> = {
+  'Refresh Token': { zh: '刷新令牌', en: 'Refresh Token' },
+  Token: { zh: '令牌', en: 'Token' },
+  [APP_PASSWORD_LABEL]: { zh: '应用专用密码', en: 'App Password' },
+}
+
+/** A pasted label as a card in `locale` shows it ("Refresh Token" → "刷新令牌"). Other labels stay as written. */
+export function pastedLabel(label: string, locale: string): string {
+  const l = SECRET_FIELD_LABELS[label]
+  return l ? pick(l, locale) : label
+}
 
 let regionNames: { names: Set<string>; codes: Set<string> } | undefined
 
@@ -487,7 +504,7 @@ function indexLabels() {
   }
   for (const [alias, role] of ALIAS_TO_ROLE) learn(alias, { role, type: ROLE_DEFAULTS[role].type })
   // The secret fields paste makes, so a copied card reads them back as secrets, however long they are.
-  for (const label of [...TOKENS.map(([, l]) => l), APP_PASSWORD_LABEL]) learn(norm(label), { type: 'password' })
+  for (const l of Object.values(SECRET_FIELD_LABELS)) for (const s of spellings(l)) learn(s, { type: 'password' })
 }
 indexLabels()
 
@@ -536,7 +553,8 @@ interface Pair {
 }
 
 // The first separator in a line ends the key. " - " and " | " need spaces around them, so "e-mail" stays one word.
-const SEPARATOR = /(\s*)(：|＝|=>|->|→|=|\t|\s\|\s|\s[-–—]\s|:)(\s*)/
+// The colon of "https://" belongs to a link: "教程 https://…" is not the key "教程 https".
+const SEPARATOR = /(\s*)(：|＝|=>|->|→|=|\t|\s\|\s|\s[-–—]\s|:(?!\/\/))(\s*)/
 const STRONG_SEPARATORS = new Set(['：', '＝', '=>', '->', '→', '='])
 const BRACKETED = /^[【[]([^】\]]{1,24})[】\]]\s*[:：]?\s*(.+)$/
 const SECTION = /^(?:\[[^\]]+\]|【[^】]+】)$/
@@ -694,18 +712,22 @@ function parseKeyValues(text: string): ParsedEntry[] | null {
   const group = (split: boolean): ParsedEntry[] => {
     const records: Array<{ pairs: Pair[]; rest: string[] }> = [{ pairs: [], rest: [] }]
     let last: Pair | undefined
+    let lastPara = -1
     for (const l of lines) {
       const record = records.at(-1)!
       // A key without a value ("您的账号信息如下：") is a line of notes.
       if (l.pair?.value) {
         // A copy, because a multi-line value grows below and this runs twice.
         last = { ...l.pair }
+        lastPara = l.para
         if (split && startsRecord(record.pairs, last)) records.push({ pairs: [last], rest: [] })
         else record.pairs.push(last)
         continue
       }
-      // "copy card" writes a multi-line value as is, so its later lines carry no key.
-      if (last && meaningFor(last.key, last.value, new Set()).type === 'multiline') last.value += `\n${l.line}`
+      // "copy card" writes a multi-line value as is, so its later lines carry no key. A blank line ends it: the
+      // card's notes come after one.
+      const multiline = last && l.para === lastPara && meaningFor(last.key, last.value, new Set()).type === 'multiline'
+      if (last && multiline) last.value += `\n${l.line}`
       else {
         record.rest.push(l.line)
         last = undefined
@@ -1256,12 +1278,12 @@ function guessByShape(entry: ParsedEntry): string {
   return 'custom'
 }
 
+/** The name of a pasted ID: the name the text gave, else its whole e-mail address or account, else its address. */
 export function guessName(entry: ParsedEntry): string {
   if (entry.name) return entry.name
   const found = entry.values.find((v) => v.role === 'account' || v.role === 'host')
   // A proxy address may carry its scheme ("socks5://1.2.3.4:1080"); the name doesn't need it.
-  const account = (found?.value ?? '').replace(/^[a-z][\w+.-]*:\/\//i, '')
-  return account.includes('@') ? account.split('@')[0]! : account
+  return (found?.value ?? '').replace(/^[a-z][\w+.-]*:\/\//i, '')
 }
 
 const PORT_LABELS = new Set(['port', '端口', '端口号'])
@@ -1304,7 +1326,7 @@ export function entryToCard(entry: ParsedEntry, templateId: string, locale: stri
       const d = role ? ROLE_DEFAULTS[role] : undefined
       card.fields.push(
         createField({
-          label: label ?? (d ? pick(d.label, locale) : ''),
+          label: label ? pastedLabel(label, locale) : d ? pick(d.label, locale) : '',
           type: type ?? d?.type ?? 'text',
           value,
           role,
@@ -1313,5 +1335,7 @@ export function entryToCard(entry: ParsedEntry, templateId: string, locale: stri
     }
   }
   if (card.fields.some((f) => f.value)) card.fields = card.fields.filter((f) => f.value)
+  // What paste couldn't place stays with the card it came with.
+  if (entry.rest.trim()) card.notes = textToDoc(entry.rest)
   return card
 }

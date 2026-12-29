@@ -9,6 +9,7 @@ import {
   type ParsedEntry,
   type ParsedValue,
   parsePaste,
+  pastedLabel,
   pick,
   TEMPLATES,
 } from '@aicialnote/core'
@@ -59,8 +60,10 @@ function PasteDialogBody(props: {
   const result = useMemo(() => parsePaste(text), [text])
   const single = result.mode === 'single' ? result.entries[0] : undefined
   const isBulk = result.mode === 'bulk'
-  // Several records are not one card: pasted on an ID, they become IDs of their own, filed next to it.
-  const asCard = Boolean(props.targetItemId) && !isBulk
+  // Pasted on an ID: one record becomes a card of it, several become IDs of their own (filed next to it), unless
+  // the toggle says otherwise.
+  const [intoTarget, setIntoTarget] = useState<boolean | null>(null)
+  const asCard = Boolean(props.targetItemId) && (intoTarget ?? !isBulk)
   const entries = isBulk ? result.entries : single ? [single] : []
   const templateFor = (e: ParsedEntry) => template ?? guessTemplate(e)
 
@@ -82,13 +85,16 @@ function PasteDialogBody(props: {
 
   const submit = async () => {
     if (!canSubmit) return
-    if (asCard && props.targetItemId && single) {
-      const card = entryToCard(single, templateFor(single), locale)
+    if (asCard && props.targetItemId && entries.length) {
+      // One card per record. What paste couldn't place is in each card's notes (see entryToCard).
+      const cards = entries.map((e) => entryToCard(e, templateFor(e), locale)).filter((c) => c.fields.length || c.notes)
       await actions.updateItem(props.targetItemId, (d) => {
-        if (card.fields.length) d.cards.push(card)
-        if (single.rest) d.notes = d.notes.trim() ? `${d.notes.trim()}\n\n${single.rest}` : single.rest
+        // An unnamed ID is named after what was pasted into it (its e-mail), not left as "ID-0174".
+        if (!d.name.trim()) d.name = guessName(entries[0]!).trim()
+        d.cards.push(...cards)
       })
       props.onClose()
+      if (cards.length > 1) toast(t('paste.addedCards', { n: cards.length }))
       return
     }
     // Pasting into an account list files every new item there, in paste order.
@@ -97,8 +103,7 @@ function PasteDialogBody(props: {
     const builders = entries.map((entry) => (item: Item) => {
       const card = entryToCard(entry, templateFor(entry), locale)
       item.name = (isBulk ? guessName(entry) : (name ?? guessName(entry))).trim()
-      if (card.fields.length) item.cards.push(card)
-      item.notes = entry.rest
+      if (card.fields.length || card.notes) item.cards.push(card)
       if (listId && order) {
         item.location = { parentId: listId, order }
         order = orderBetween(order, null)
@@ -119,7 +124,9 @@ function PasteDialogBody(props: {
 
   const title = asCard ? t('paste.titleCard') : t('paste.title')
   const submitLabel = asCard
-    ? t('paste.addCard')
+    ? entries.length > 1
+      ? t('paste.addCards', { n: entries.length })
+      : t('paste.addCard')
     : isBulk
       ? t('paste.createN', { n: entries.length })
       : t('paste.create')
@@ -170,6 +177,8 @@ function PasteDialogBody(props: {
             )}
           </div>
 
+          {props.targetItemId && entries.length > 0 && <TargetToggle intoTarget={asCard} onChange={setIntoTarget} />}
+
           {entries.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-fg-3">
               <FileText className="size-5" />
@@ -203,6 +212,34 @@ function PasteDialogBody(props: {
         </div>
       </div>
     </Dialog>
+  )
+}
+
+/** Pasted on an ID: add the records to it as cards, or make each one an ID of its own. */
+function TargetToggle(props: { intoTarget: boolean; onChange: (intoTarget: boolean) => void }) {
+  const { t } = useI18n()
+  const option = (into: boolean, label: string) => (
+    <button
+      type="button"
+      aria-pressed={props.intoTarget === into}
+      data-paste-target={into ? 'card' : 'new'}
+      onClick={() => props.onChange(into)}
+      className={cn(
+        'h-7 rounded-md px-2 text-sm text-fg-2 hover:text-fg',
+        props.intoTarget === into && 'bg-surface font-medium text-fg ring-1 ring-line',
+      )}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <fieldset
+      aria-label={t('paste.target')}
+      className="mb-3 grid grid-cols-2 gap-0.5 rounded-lg bg-subtle p-0.5 ring-1 ring-line ring-inset"
+    >
+      {option(true, t('paste.target.card'))}
+      {option(false, t('paste.target.new'))}
+    </fieldset>
   )
 }
 
@@ -273,8 +310,8 @@ function CardPreview({ card }: { card: Card }) {
 
 /** One row per ID to create: what it is named by, and the names of the other fields recognised, so a misread shows. */
 function BulkPreview(props: { entries: ParsedEntry[]; templateFor: (e: ParsedEntry) => string }) {
-  const { t } = useI18n()
-  const fieldName = (v: ParsedValue) => (v.role ? t(`role.${v.role}`) : (v.label ?? ''))
+  const { t, locale } = useI18n()
+  const fieldName = (v: ParsedValue) => (v.role ? t(`role.${v.role}`) : pastedLabel(v.label ?? '', locale))
   return (
     <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-line bg-surface">
       <table className="w-full table-fixed text-sm">

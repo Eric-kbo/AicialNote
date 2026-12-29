@@ -1,10 +1,5 @@
 import { ancestors, emptyDoc, type Note, type NoteDoc } from '@aicialnote/core'
-import Highlight from '@tiptap/extension-highlight'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
-import { TableKit } from '@tiptap/extension-table'
-import { Placeholder } from '@tiptap/extensions'
 import { type Editor, EditorContent, useEditor, useEditorState } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
 import {
   Bold,
   ChevronDown,
@@ -19,7 +14,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { Popover } from 'radix-ui'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNoteTree, useVault } from '../../data/vault'
 import { useI18n } from '../../i18n'
 import { cn, isMac, modKey } from '../../lib/utils'
@@ -27,6 +22,8 @@ import { IconButton } from '../ui/button'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ui/menu'
 import { BLOCKS, type BlockType } from './blocks'
 import { consumeTitleFocus, noteTitle } from './commands'
+import { openLinkOnModClick, richTextExtensions } from './extensions'
+import { Divider, Tool } from './tools'
 
 const SAVE_DELAY = 400
 
@@ -60,33 +57,12 @@ export default function PageEditor({ page }: { page: Note }) {
   const slash = useSlashMenu()
 
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-        link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
-      }),
-      TaskList,
-      TaskItem.configure({
-        nested: true,
-        a11y: { checkboxLabel: (node) => t('editor.taskCheckbox', { text: node.textContent || t('editor.task') }) },
-      }),
-      TableKit.configure({ table: { resizable: false } }),
-      Highlight,
-      Placeholder.configure({ placeholder: t('editor.placeholder') }),
-    ],
+    extensions: richTextExtensions(t, t('editor.placeholder')),
     content: page.content ?? emptyDoc(),
     editorProps: {
       attributes: { class: 'note-content', 'data-page-editor': '', spellcheck: 'false' },
       handleKeyDown: (_view, event) => slash.onKeyDownRef.current(event),
-      // Ctrl+click opens links; a plain click places the cursor for editing.
-      handleClick: (_view, _pos, event) => {
-        const a = (event.target as HTMLElement).closest('a')
-        if (a && (isMac ? event.metaKey : event.ctrlKey)) {
-          window.open(a.href, '_blank', 'noopener,noreferrer')
-          return true
-        }
-        return false
-      },
+      handleClick: (_view, _pos, event) => openLinkOnModClick(event),
     },
     onUpdate: ({ editor }) => {
       pending.current = editor.getJSON() as NoteDoc
@@ -377,33 +353,6 @@ function Toolbar({ editor }: { editor: Editor | null }) {
       )}
     </div>
   )
-}
-
-function Tool(props: {
-  label: string
-  shortcut?: string
-  active?: boolean
-  disabled?: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <IconButton
-      label={props.label}
-      shortcut={props.shortcut}
-      disabled={props.disabled}
-      aria-pressed={props.active}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={props.onClick}
-      className={cn(props.active && 'bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent')}
-    >
-      {props.children}
-    </IconButton>
-  )
-}
-
-function Divider() {
-  return <span className="mx-1.5 h-4 w-px shrink-0 bg-line" />
 }
 
 function LinkButton({ editor, active }: { editor: Editor; active: boolean }) {

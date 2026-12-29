@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { BookText, Loader2, Plus } from 'lucide-react'
 import { lazy, Suspense, useEffect } from 'react'
 import { rememberPage, useNoteCommands } from '../components/notes/commands'
+import { isGone } from '../components/notes/gone'
 import { PagesPane } from '../components/notes/PagesPane'
 import { Button } from '../components/ui/button'
 import { useItem, useMeta, useNoteTree } from '../data/vault'
@@ -21,9 +22,10 @@ export function NotesHome() {
   const target = (() => {
     if (!tree) return undefined
     const last = getPrefs().lastSection
-    if (last && tree.byId.get(last)?.kind === 'section') return last
+    if (last && tree.byId.get(last)?.kind === 'section' && !isGone(last)) return last
     for (const nb of childrenOf(tree, null)) {
-      const s = childrenOf(tree, nb.id).find((n) => n.kind === 'section')
+      if (isGone(nb.id)) continue
+      const s = childrenOf(tree, nb.id).find((n) => n.kind === 'section' && !isGone(n.id))
       if (s) return s.id
     }
     return null
@@ -63,7 +65,7 @@ export function SectionPage() {
   const tree = useNoteTree()
   const navigate = useNavigate()
   const section = tree?.byId.get(sectionId)
-  const pages = tree && section ? flattenPages(tree, section.id) : []
+  const pages = tree && section ? flattenPages(tree, section.id).filter((r) => !isGone(r.page.id)) : []
   const last = getPrefs().lastPage[sectionId]
   const target = pages.find((r) => r.page.id === last)?.page.id ?? pages[0]?.page.id
 
@@ -94,7 +96,8 @@ export function PagePage() {
   }, [section, page])
 
   if (!tree) return null
-  if (!page || !SECTION_ROWS.has(page.kind) || !section) return <Missing kind="page" />
+  // Deleted here a moment ago: the app is already on its way to the next row.
+  if (!page || !SECTION_ROWS.has(page.kind) || !section) return isGone(pageId) ? null : <Missing kind="page" />
   return (
     <div className="flex h-full">
       {/* On an account list, "N" belongs to the list (new account), not to the page list. */}
@@ -111,7 +114,7 @@ export function PagePage() {
         </Suspense>
       )}
       {page.kind === 'accountList' && <ListPage key={page.id} scope={page} />}
-      {page.kind === 'account' && <AccountPane key={page.id} id={page.id} sectionId={section.id} />}
+      {page.kind === 'account' && <AccountPane key={page.id} id={page.id} note={page} />}
     </div>
   )
 }
@@ -119,14 +122,14 @@ export function PagePage() {
 const SECTION_ROWS = new Set(['page', 'accountList', 'account'])
 
 /** An account inside a notebook: the same detail view as /i/$id, without its own navigation. */
-function AccountPane({ id, sectionId }: { id: string; sectionId: string }) {
+function AccountPane({ id, note }: { id: string; note: Note }) {
   const item = useItem(id)
   const meta = useMeta()
   const cmd = useNoteCommands()
   if (!item || !meta) return <div className="flex-1" />
   return (
     <div className="min-w-0 flex-1">
-      <Detail item={item} meta={meta} embedded onDeleted={() => cmd.openSection(sectionId)} />
+      <Detail item={item} meta={meta} embedded onDelete={() => void cmd.remove(note)} />
     </div>
   )
 }

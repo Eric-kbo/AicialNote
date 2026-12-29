@@ -1,3 +1,4 @@
+import { docToMarkdown, docToText } from './doc'
 import { fileStrings, pick, resolveLocale } from './i18n'
 import { primaryValue } from './item'
 import type { Item, VaultMeta } from './schema'
@@ -52,6 +53,9 @@ export function itemToMarkdown(item: Item, meta: VaultMeta): string {
       }
     }
     lines.push('')
+    // Its headings would read as cards (##), so they start one level lower.
+    const notes = docToMarkdown(card.notes).replace(/^(#+) /gm, '#$1 ')
+    if (notes) lines.push(notes, '')
   }
 
   if (item.notes.trim()) lines.push(`## ${s('notes')}`, '', item.notes.trim(), '')
@@ -85,6 +89,15 @@ export function itemsToCsv(items: Item[], meta: VaultMeta): string {
           columns.push(key)
         }
         row.set(key, field.value)
+      }
+      const notes = docToText(card.notes)
+      if (notes) {
+        const key = `${cardName} · ${pick(fileStrings.notes, loc)}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          columns.push(key)
+        }
+        row.set(key, notes)
       }
     }
     return { item, row }

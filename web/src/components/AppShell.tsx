@@ -15,6 +15,7 @@ import { Sidebar } from './notes/Sidebar'
 import { PasteDialog } from './PasteDialog'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { SyncIndicator } from './SyncIndicator'
+import { UndoRedoButtons } from './UndoRedo'
 import { IconButton } from './ui/button'
 import { Kbd } from './ui/kbd'
 import { useUI } from './ui-state'
@@ -83,6 +84,7 @@ export function AppShell() {
         </button>
 
         <div className="ml-auto flex items-center gap-1.5 md:ml-0">
+          <UndoRedoButtons />
           <SyncIndicator />
           <AccountMenu />
         </div>

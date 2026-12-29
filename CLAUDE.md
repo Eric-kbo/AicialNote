@@ -48,13 +48,13 @@ written.
 ```
 packages/core/src      schema.ts (zod, on-drive format)   templates.ts   item.ts   paste.ts (smart paste)
                        totp.ts   readable.ts (MD/CSV/README)   remote.ts (VaultRemote: history/trash rules)
-                       notes.ts (notebook/section/page tree, order keys, move rules, page → Markdown)
+                       notes.ts (notebook/section/page tree, order keys, move rules)   doc.ts (rich text: page bodies, card notes)
                        backup.ts (export file, import parsing and merge plan)
 packages/storage/src   types.ts (adapter contract)   memory / local-folder / onedrive / google-drive   http.ts
 web/src                session.tsx (which storage)   data/db.ts (Dexie)   data/sync.ts (SyncEngine)
-                       data/vault.tsx (hooks + mutations)   data/auth.ts   data/demo.ts
-                       pages/ (Connect, List, Detail, Notes)   components/ (FieldRow, CardView, PasteDialog,
-                       DataDialogs = export/import, …)   i18n/ (message.ts, languages.ts, locales/)   lib/links.ts (repo URL, site host, contact email)
+                       data/vault.tsx (hooks + mutations)   data/history.ts (undo/redo)   data/auth.ts   data/demo.ts
+                       pages/ (Connect, List, Detail, Notes)   components/ (FieldRow, CardView, CardNotes, PasteDialog,
+                       BulkBar, UndoRedo, DataDialogs = export/import, …)   i18n/ (message.ts, languages.ts, locales/)   lib/links.ts (repo URL, site host, contact email)
                        components/notes/ (Sidebar, PagesPane, PageEditor = Tiptap, lazy-loaded)   lib/dnd.ts   lib/prefs.ts
 server/                cmd/aicialnote   internal/auth (handler, providers, refresh)   internal/session (cookie sealer)
                        internal/webui (embedded SPA)   internal/httpx (CSP, headers)   internal/config
@@ -139,11 +139,34 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
 - Tiptap's `focus()` waits a frame. When Enter in the title moves into the body, focus the DOM node synchronously
   too, or the next keystroke lands in the title.
 - A component that debounces a save must also save on unmount. Blur doesn't fire reliably when an element is removed.
+- Deleting the open node: the live tree still holds it for a moment, so "go to the section" led straight back to it
+  ("page not found"). `remove()` in `commands.ts` opens the next row (else the one before) itself, and the
+  redirects skip ids in `isGone`. A menu inside a row needs `onClick` stopped on its `MenuContent`: React passes
+  clicks up through the portal, and the row's own `onClick` reopened the deleted node.
+- An unnamed account is titled by `primaryValue` (its e-mail), never by its ID number. Pasting a card into an
+  unnamed ID names it with `guessName`, which keeps the whole e-mail address.
 - In Playwright, `getByRole('button', { name })` matches substrings. "更多" also matches "更多操作", and the editor
   toolbar's "撤销" collides with the toast's "撤销".
 
+**Undo / redo (`web/src/data/history.ts`, decisions D18)**
+
+- Every write goes through an action in `vault.tsx`, which records the records it wrote (before and after) as one
+  undo step. Never write `db.items` / `db.notes` anywhere else, or that change can't be undone. Several writes that
+  are one user action (bulk operations) go in `actions.batch(async (a) => …)`. Saves while typing pass
+  `{ typing: true }`, which joins them into one step.
+- Undo writes the old state as a new version, so the step below it must be relinked to that version
+  (`history.relink`); without it a second Ctrl+Z on the same ID found "another version" and skipped.
+- A toast's "Undo" calls `undo.undoStep(actions.history.lastId())`, read right after the action, so it undoes that
+  step even when others came after it.
+- Ctrl+Z has its own listener: `useHotkey('mod+z')` calls `preventDefault` before the handler (breaking undo in a
+  text field) and also matches Ctrl+Shift+Z.
+
 **React**
 
+- A `setState(updater)` runs later. Read refs before calling it: the Shift+click range read its anchor inside the
+  updater, after the anchor had already moved to the clicked row.
+- A Radix menu gives the focus back to its trigger when it closes. An item that opens something to type in ("添加备注")
+  must stop that (`onCloseAutoFocus` → `preventDefault`), or the new editor is blurred at once.
 - `StrictMode` runs effects twice. The session boot consumes `?connected=` / `?auth_error=` from the URL, so it is
   guarded by a ref. `VaultProvider` can close its Dexie db mid-init, so that error is swallowed when `cancelled`.
 
@@ -155,7 +178,9 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
   above it is its own record, so JSON Lines work.
 - Tokens are secrets, never notes (notes are searchable). Known shapes (`1//0…` Google refresh token, `ghu_…`
   GitHub) get a `password` field under their own label, and so does any value under a label ending in `token`
-  or containing `secret` (`oauth_token`, `client_secret`; not `token_type`). Add new shapes to `TOKENS`.
+  or containing `secret` (`oauth_token`, `client_secret`; not `token_type`). Add new shapes to `TOKENS`. A parsed
+  value carries the English label as a key; cards show it in their language (`pastedLabel`: `刷新令牌`, `令牌`,
+  `应用专用密码`), and both spellings read back as secrets.
 - Once account and password are filled, 16 lower-case letters (maybe in groups of four) are a Google
   `App Password` field. A country name in English or Chinese, or its ISO code, is the region. Never earlier:
   `a@gmail.com----Jordan` keeps `Jordan` as the password. Country names come from `Intl.DisplayNames`.
@@ -189,6 +214,9 @@ scripts/               build.mjs   smoke.mjs   screenshots.mjs
   (`Key: v`, `k=v`, `键：v`, `【键】v`), several pairs on one line, or `a:a1` and `c c1` mixed in one paragraph.
   Without it, `alice:secret1` / `alice secret1` lines stay bulk login pairs. Unknown keys become fields under their
   own label. The whole rest of the line is the value, so `2026-12-12 20:29:04` keeps its time.
+- What paste couldn't place goes into the notes of the card it came with (`cards[].notes`, rich text), not into
+  the ID's notes. Empty notes are no key at all (`isEmptyDoc`), so a card never shows an empty box. "Copy card"
+  writes the notes after a blank line, and a blank line ends a multi-line value, so they read back as notes.
 - Known labels are every template label in every drive language plus the aliases, so "copy card" round-trips
   (there is a test for it). When a label maps to two roles (`地址` = host or postal address), the value decides.
 

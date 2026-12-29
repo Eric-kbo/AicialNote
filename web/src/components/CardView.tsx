@@ -1,8 +1,9 @@
-import { type Card, cardToText, createField } from '@aicialnote/core'
-import { ArrowDown, ArrowUp, Check, Copy, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type Card, cardToText, createField, isEmptyDoc } from '@aicialnote/core'
+import { ArrowDown, ArrowUp, Check, Copy, MoreHorizontal, NotebookPen, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useT } from '../i18n'
 import { cn, copyText } from '../lib/utils'
+import { CardNotes } from './CardNotes'
 import { type Advance, type EditPart, FieldRow, InlineInput } from './FieldRow'
 import { TemplateIcon } from './icons'
 import { ProxyCopy } from './ProxyCopy'
@@ -27,7 +28,8 @@ export function CardView(props: {
   count: number
   /** Start editing the first empty field (newly added cards). */
   autoEdit?: boolean
-  onChange: (recipe: (card: Card) => void) => void
+  /** `typing`: saves while typing (card notes) join into one undo step. */
+  onChange: (recipe: (card: Card) => void, opts?: { typing?: boolean }) => void
   onDelete: () => void
   onMove: (delta: -1 | 1) => void
 }) {
@@ -36,6 +38,13 @@ export function CardView(props: {
   const [editing, setEditing] = useState<Editing | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [copied, setCopied] = useState(false)
+  // Notes show only when there are some; "Add notes" opens an empty one until it is left empty again.
+  const hasNotes = !isEmptyDoc(card.notes)
+  const [addingNotes, setAddingNotes] = useState(false)
+  const keepFocus = useRef(false)
+  useEffect(() => {
+    if (hasNotes) setAddingNotes(false)
+  }, [hasNotes])
 
   useEffect(() => {
     if (!props.autoEdit) return
@@ -106,7 +115,10 @@ export function CardView(props: {
   }
 
   return (
-    <section className="group/card overflow-hidden rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.03)]">
+    <section
+      data-card={card.id}
+      className="group/card overflow-hidden rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.03)]"
+    >
       <header className="flex h-11 items-center gap-2.5 border-b border-line pr-2 pl-3">
         <TemplateIcon template={card.template} />
         {renaming ? (
@@ -148,10 +160,28 @@ export function CardView(props: {
                 <MoreHorizontal />
               </IconButton>
             </MenuTrigger>
-            <MenuContent>
+            <MenuContent
+              onCloseAutoFocus={(e) => {
+                // The new notes take the focus; handing it back to this button would blur them, and empty notes
+                // close on blur.
+                if (keepFocus.current) e.preventDefault()
+                keepFocus.current = false
+              }}
+            >
               <MenuItem icon={<Plus />} onSelect={addField}>
                 {t('card.addField')}
               </MenuItem>
+              {!hasNotes && (
+                <MenuItem
+                  icon={<NotebookPen />}
+                  onSelect={() => {
+                    keepFocus.current = true
+                    setAddingNotes(true)
+                  }}
+                >
+                  {t('card.addNotes')}
+                </MenuItem>
+              )}
               <MenuItem icon={<Pencil />} onSelect={() => setRenaming(true)}>
                 {t('card.rename')}
               </MenuItem>
@@ -222,6 +252,23 @@ export function CardView(props: {
           />
         ))}
       </div>
+
+      {(hasNotes || addingNotes) && (
+        <CardNotes
+          doc={card.notes}
+          autoFocus={addingNotes}
+          onSave={(doc) =>
+            props.onChange(
+              (c) => {
+                if (doc) c.notes = doc
+                else delete c.notes
+              },
+              { typing: true },
+            )
+          }
+          onEmpty={() => setAddingNotes(false)}
+        />
+      )}
 
       <button
         type="button"

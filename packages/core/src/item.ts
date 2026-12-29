@@ -1,3 +1,4 @@
+import { docToText } from './doc'
 import { formatDisplayId, ulid } from './ids'
 import type { Field, Item } from './schema'
 import { FORMAT_VERSION, ITEM_FORMAT } from './schema'
@@ -45,6 +46,7 @@ export function searchText(item: Item): string {
   for (const card of item.cards) {
     parts.push(card.title)
     for (const field of card.fields) if (!SECRET_TYPES.has(field.type)) parts.push(field.value)
+    parts.push(docToText(card.notes))
   }
   return parts.join('\n').toLowerCase()
 }
@@ -82,16 +84,31 @@ function startOfDay(d: Date) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate())
 }
 
-/** Plain-text rendering of a card, for "copy card". */
+/** Plain-text rendering of a card, for "copy card": its fields, then a blank line and its notes. */
 export function cardToText(card: Item['cards'][number]): string {
-  return card.fields
+  const fields = card.fields
     .filter((f) => f.value.trim())
     .map((f) => `${f.label}: ${f.value}`)
     .join('\n')
+  const notes = docToText(card.notes)
+  return notes ? `${fields}\n\n${notes}`.trim() : fields
+}
+
+/**
+ * One line for an ID, for copying several at once: the values of all its cards joined by "----", the shape sellers
+ * use and smart paste reads back. A multi-line value becomes one line. Nothing to join: its name.
+ */
+export function itemToLine(item: Item): string {
+  const values = [...allFields(item)].map((f) => f.value.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean)
+  return values.length ? values.join('----') : item.name || item.displayId
 }
 
 export function itemToText(item: Item): string {
   const head = [item.name || item.displayId]
-  const cards = item.cards.map((c) => `[${c.title}]\n${cardToText(c)}`).filter((s) => s.includes(':'))
+  // Every card with something in it, including one that only has notes.
+  const cards = item.cards.flatMap((c) => {
+    const text = cardToText(c)
+    return text ? [`[${c.title}]\n${text}`] : []
+  })
   return [...head, ...cards, ...(item.notes.trim() ? [item.notes.trim()] : [])].join('\n\n')
 }

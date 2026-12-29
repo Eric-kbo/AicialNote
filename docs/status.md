@@ -25,12 +25,14 @@ deliberately deferred; the owner wants the frontend usable first.
 ### Verified
 
 - Unit tests (`pnpm test`):
-  - 157 for core: format, TOTP against RFC 6238 vectors, smart paste (every delimiter, header rows, CSV/Markdown
-    tables, records spread over several lines, proxy shapes, grouped 2FA keys, OAuth tokens, JSON among lines),
-    history/trash/readable rules, the note tree (ordering, flattening, depth limits, move/indent/outdent rules),
-    page → Markdown/plain text, and the backup
-    format and import rules (newer-wins, display-id renumbering, unfiling lost locations, newer format refused).
-  - 9 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
+  - 167 for core: format, TOTP against RFC 6238 vectors, smart paste (every delimiter, header rows, CSV/Markdown
+    tables, records spread over several lines, proxy shapes, grouped 2FA keys, OAuth tokens, app passwords and
+    countries, JSON among lines), card notes (paste leftovers, copy card, search, readable MD/CSV, the format
+    round trip), history/trash/readable rules, the note tree (ordering, flattening, depth limits,
+    move/indent/outdent rules), page → Markdown/plain text, and the backup format and import rules (newer-wins, display-id renumbering, unfiling lost locations, newer format refused).
+  - 29 for web: the sync engine (two tabs, Drive twins) and undo / redo (order, batches as one step, typing
+    joined, records changed elsewhere skipped, a deleted section restored with its accounts, the 100-step limit).
+  - 10 for storage: the adapter contract run against Memory and a fake Google Drive, plus OneDrive request shapes,
     409/412 handling and the 401-refresh-once path.
   - Go: the full login → callback → token flow against a fake identity provider, PKCE/state, cookie flags,
     rotated refresh tokens, CSRF rejection, and sign-out on `invalid_grant`.
@@ -41,7 +43,15 @@ deliberately deferred; the owner wants the frontend usable first.
   - click-to-copy works, including for passwords;
   - search works;
   - delete → Undo, and delete → `trash/`;
-  - bulk paste works, also as Ctrl+V on an ID (several records become IDs, not one card);
+  - bulk paste works, also as Ctrl+V on an ID (several records become IDs, not one card), and the dialog can switch
+    them to cards of that ID; a card pasted into an unnamed ID names it after the e-mail;
+  - card notes show only with content, are added from the card menu, keep rich text on the drive, and go away when
+    emptied; paste leftovers land in them;
+  - Ctrl+Z / Ctrl+Shift+Z and the top bar undo and redo; undoing "new ID" while it is open goes back to the list;
+  - bulk: checkbox, Shift+click and Ctrl+click select; a status change undoes in one step; copy gives one `----`
+    line per ID; bulk delete comes back from the toast;
+  - deleting the open account in a notebook opens the next row (from its menu and from the row menu), never
+    "page not found";
   - notes: a new notebook comes with a section and page; rename; title + `/` menu + Ctrl+B + `[]` task shortcut reach
     `notes/<id>.json` and `readable/笔记/*.md`; pasting an HTML table (as from OneNote) keeps it; Tab makes a
     subpage; drag reorders; deleting a section trashes its pages and Undo restores them; Ctrl+K finds pages by body

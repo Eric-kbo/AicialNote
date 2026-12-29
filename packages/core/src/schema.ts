@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { docSchema } from './doc'
 
 /**
  * On-drive data format. See docs/data-format.md.
@@ -62,6 +63,8 @@ export const cardSchema = z.looseObject({
   template: z.string().optional(),
   title: z.string(),
   fields: z.array(fieldSchema),
+  /** Rich text under the fields, such as what paste couldn't place. Absent when the card has none. */
+  notes: docSchema.optional().catch(undefined),
 })
 export type Card = z.infer<typeof cardSchema>
 

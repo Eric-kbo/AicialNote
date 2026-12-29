@@ -94,12 +94,8 @@ export function PagesPane({
               } else if (key === 'outdent') {
                 void cmd.outdent(row.page.id).then(() => focusRow(row.page.id))
               } else if (key === 'delete') {
-                const next = rows[i + 1] ?? rows[i - 1]
-                void cmd.remove(row.page)
-                if (next && next.page.id !== row.page.id) {
-                  cmd.openPage(next.page.id)
-                  focusRow(next.page.id)
-                } else cmd.openSection(section.id)
+                // remove() opens the row next to the deleted one; keep the keyboard focus with it.
+                void cmd.remove(row.page).then((landing) => landing?.to === 'page' && focusRow(landing.id))
               }
             }}
           />

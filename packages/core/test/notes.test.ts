@@ -248,4 +248,19 @@ describe('accounts in notebooks', () => {
     // a section's subtree includes its accounts (so deleting it can unfile them)
     expect(subtree(tree, s.sec.id).filter((n) => n.kind === 'account')).toHaveLength(2)
   })
+
+  it('titles an unnamed account by its main value, not by its ID number', async () => {
+    const { createItem } = await import('../src/item')
+    const { accountNode } = await import('../src/notes')
+    const { createCard } = await import('../src/templates')
+    const item = createItem({ seq: 174 })
+    item.location = { parentId: 'sec', order: 'a0' }
+    expect(accountNode(item)?.title).toBe('ID-0174')
+    const card = createCard('google', 'zh')
+    card.fields[0]!.value = 'a1@gmail.com'
+    item.cards.push(card)
+    expect(accountNode(item)?.title).toBe('a1@gmail.com')
+    item.name = 'Work'
+    expect(accountNode(item)?.title).toBe('Work')
+  })
 })

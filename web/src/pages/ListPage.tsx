@@ -14,6 +14,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, ClipboardPaste, Clock, Copy, Plus, Search, SearchX, X } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { BulkBar } from '../components/BulkBar'
 import { StatusDot, TemplateIcon } from '../components/icons'
 import { consumeTitleFocus, noteTitle, useNoteCommands } from '../components/notes/commands'
 import { Button, IconButton } from '../components/ui/button'
@@ -23,12 +24,12 @@ import { emptyFilters, type Filters, hasFilters, requestNameFocus, useUI } from 
 import { useMeta, useNoteTree, useSortedItems, useVault } from '../data/vault'
 import { useI18n } from '../i18n'
 import { useHotkey } from '../lib/hotkeys'
-import { cn, copyText, modKey, relativeTime } from '../lib/utils'
+import { cn, copyText, isEditableTarget, isMac, modKey, relativeTime } from '../lib/utils'
 
 const ROW = 40
-const GRID = 'grid grid-cols-[84px_minmax(140px,1.1fr)_minmax(180px,1.5fr)_104px_116px_88px] items-center gap-x-4'
+const GRID = 'grid grid-cols-[16px_84px_minmax(140px,1.1fr)_minmax(180px,1.5fr)_104px_116px_88px] items-center gap-x-4'
 const GRID_WITH_LOCATION =
-  'grid grid-cols-[84px_minmax(140px,1.1fr)_minmax(180px,1.4fr)_minmax(120px,1fr)_104px_116px_88px] items-center gap-x-4'
+  'grid grid-cols-[16px_84px_minmax(140px,1.1fr)_minmax(180px,1.4fr)_minmax(120px,1fr)_104px_116px_88px] items-center gap-x-4'
 
 /** Editable title of an account list, shown where the global list says "All". */
 function ListTitle({ list }: { list: Note }) {
@@ -166,6 +167,40 @@ export function ListPage({ scope }: { scope?: Note } = {}) {
     virtualizer.scrollToIndex(next, { align: 'auto' })
   }
 
+  // --- selection for bulk operations: checkbox, Ctrl+click, Shift+click a range, Space, Ctrl+A, Esc -------------
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const anchor = useRef<number | null>(null)
+  // Only what is shown can be selected: a filter or a delete drops the rest.
+  useEffect(() => {
+    setSelected((s) => {
+      if (!s.size) return s
+      const shown = new Set(visible.map((i) => i.id))
+      const kept = [...s].filter((id) => shown.has(id))
+      return kept.length === s.size ? s : new Set(kept)
+    })
+  }, [visible])
+  const toggle = (index: number, range: boolean) => {
+    const item = visible[index]
+    if (!item) return
+    // Read now: the updater runs later, after the anchor has moved to this row.
+    const from = range ? anchor.current : null
+    setSelected((s) => {
+      const next = new Set(s)
+      if (from !== null) {
+        for (const i of visible.slice(Math.min(from, index), Math.max(from, index) + 1)) next.add(i.id)
+      } else if (next.has(item.id)) next.delete(item.id)
+      else next.add(item.id)
+      return next
+    })
+    anchor.current = index
+  }
+  const clearSelection = () => {
+    setSelected(new Set())
+    anchor.current = null
+  }
+  const selectedItems = visible.filter((i) => selected.has(i.id))
+  const allSelected = visible.length > 0 && selectedItems.length === visible.length
+
   useHotkey('/', () => searchRef.current?.focus())
   useHotkey(['j', 'arrowdown'], () => move(1))
   useHotkey(['k', 'arrowup'], () => move(-1))
@@ -174,6 +209,21 @@ export function ListPage({ scope }: { scope?: Note } = {}) {
     if (item) open(item)
   })
   useHotkey('n', () => void createBlank())
+  useHotkey(' ', () => toggle(cursor, false), cursor >= 0)
+  useHotkey('escape', clearSelection, selected.size > 0)
+  // Ctrl+A selects every row, except in a text field, where it selects the text.
+  const selectAllRef = useRef(() => {})
+  selectAllRef.current = () => setSelected(new Set(visible.map((i) => i.id)))
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'a') return
+      if (isEditableTarget(e.target) || document.querySelector('[role="dialog"], [role="menu"]')) return
+      e.preventDefault()
+      selectAllRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   if (!items || !meta) return null
 
@@ -193,7 +243,7 @@ export function ListPage({ scope }: { scope?: Note } = {}) {
   const grid = scope ? GRID : GRID_WITH_LOCATION
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col" data-account-list={scope?.id}>
+    <div className="relative flex h-full min-w-0 flex-1 flex-col" data-account-list={scope?.id}>
       {/* header */}
       <div className="flex shrink-0 items-center gap-3 px-6 pt-5 pb-3">
         {scope ? (
@@ -267,7 +317,15 @@ export function ListPage({ scope }: { scope?: Note } = {}) {
       {/* table */}
       <div className="min-h-0 flex-1 overflow-x-auto">
         <div className={cn('flex h-full flex-col', scope ? 'min-w-[720px]' : 'min-w-[980px]')}>
-          <div className={cn(grid, 'h-8 shrink-0 border-y border-line px-6 text-xs text-fg-3')}>
+          <div className={cn(grid, 'group/head h-8 shrink-0 border-y border-line px-6 text-xs text-fg-3')}>
+            <Checkbox
+              label={t('bulk.selectAll')}
+              checked={allSelected}
+              mixed={selectedItems.length > 0 && !allSelected}
+              visible={selected.size > 0}
+              onChange={() => (allSelected ? clearSelection() : selectAllRef.current())}
+              className="group-hover/head:opacity-100"
+            />
             <span>{t('list.col.id')}</span>
             <span>{t('list.col.name')}</span>
             <span>{t('list.col.primary')}</span>
@@ -295,8 +353,11 @@ export function ListPage({ scope }: { scope?: Note } = {}) {
                       grid={grid}
                       location={scope ? undefined : locationOf(item)}
                       selected={row.index === cursor}
+                      checked={selected.has(item.id)}
+                      selecting={selected.size > 0}
                       top={row.start}
                       onOpen={() => open(item)}
+                      onToggle={(range) => toggle(row.index, range)}
                       onHover={() => setCursor(row.index)}
                     />
                   )
@@ -306,7 +367,42 @@ export function ListPage({ scope }: { scope?: Note } = {}) {
           )}
         </div>
       </div>
+      {selectedItems.length > 0 && <BulkBar items={selectedItems} all={items} meta={meta} onClear={clearSelection} />}
     </div>
+  )
+}
+
+/** A row's checkbox: shown on hover, and on every row while anything is selected. */
+function Checkbox(props: {
+  label: string
+  checked: boolean
+  mixed?: boolean
+  visible: boolean
+  onChange: (range: boolean) => void
+  className?: string
+}) {
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = Boolean(props.mixed)
+  }, [props.mixed])
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={props.label}
+      checked={props.checked}
+      data-select
+      onClick={(e) => {
+        e.stopPropagation()
+        props.onChange(e.shiftKey)
+      }}
+      onChange={() => {}}
+      className={cn(
+        'size-3.5 cursor-pointer accent-[var(--accent)] opacity-0 transition-opacity focus-visible:opacity-100',
+        (props.visible || props.checked || props.mixed) && 'opacity-100',
+        props.className,
+      )}
+    />
   )
 }
 
@@ -317,8 +413,13 @@ function Row(props: {
   /** Global list only: "Notebook / Section / List", or '' when unfiled. */
   location?: string
   selected: boolean
+  /** In the bulk selection. */
+  checked: boolean
+  /** Something is selected: every row shows its checkbox. */
+  selecting: boolean
   top: number
   onOpen: () => void
+  onToggle: (range: boolean) => void
   onHover: () => void
 }) {
   const { item, meta } = props
@@ -339,15 +440,33 @@ function Row(props: {
     <div
       role="row"
       tabIndex={-1}
-      onClick={props.onOpen}
+      aria-selected={props.checked}
+      data-item-row={item.id}
+      onClick={(e) => {
+        // Ctrl / ⌘ adds the row to the selection, Shift selects up to it; a plain click opens it.
+        if (e.shiftKey || (isMac ? e.metaKey : e.ctrlKey)) {
+          e.preventDefault()
+          props.onToggle(e.shiftKey)
+        } else props.onOpen()
+      }}
+      // Shift+click selects rows, not the text between them.
+      onMouseDown={(e) => e.shiftKey && e.preventDefault()}
       onMouseMove={props.selected ? undefined : props.onHover}
       className={cn(
         props.grid,
         'group absolute inset-x-0 h-10 cursor-default border-b border-line/70 px-6 text-sm',
         props.selected && 'bg-hover',
+        props.checked && 'bg-accent-soft',
       )}
       style={{ transform: `translateY(${props.top}px)` }}
     >
+      <Checkbox
+        label={`${t('bulk.select')} ${item.name || item.displayId}`}
+        checked={props.checked}
+        visible={props.selecting}
+        onChange={props.onToggle}
+        className="group-hover:opacity-100"
+      />
       <span className="font-mono text-xs text-fg-3">{item.displayId}</span>
       <span className="flex min-w-0 items-center gap-2">
         <span className={cn('truncate font-medium', !item.name && 'text-fg-3')}>{item.name || t('list.untitled')}</span>
