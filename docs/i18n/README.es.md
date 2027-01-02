@@ -49,6 +49,8 @@ puede leer. AicialNote hace lo contrario:
   cualquier editor de texto o con Excel.
 - **El servidor nunca ve tus datos.** El navegador se comunica directamente con Google y Microsoft. El pequeño servidor
   en Go solo completa el inicio de sesión OAuth y no almacena nada.
+  La única excepción: al hacer clic en «Probar» en un proxy, su dirección y sus credenciales se envían al servidor
+  para la prueba y no se guardan.
 - **Es difícil perder datos.** Cada sobrescritura conserva la versión anterior, cada eliminación va a una carpeta de
   papelera y, ante un conflicto de sincronización, se conservan ambas versiones.
 
@@ -104,7 +106,7 @@ aplicación OAuth en Google o Microsoft (o en ambos), define cuatro variables de
 ```text
 ┌────────────────────┐   OAuth only    ┌─────────────────────────┐
 │  Browser (React)   │ ───────────────▶│ AicialNote server (Go)  │  no database,
-│  IndexedDB cache   │                 │ token broker + SPA      │  never sees data
+│  IndexedDB cache   │                 │ token broker + SPA      │  stores no data
 └─────────┬──────────┘                 └─────────────────────────┘
           │ files (JSON / MD / CSV), directly
           ▼
@@ -133,6 +135,8 @@ El formato en la unidad es un contrato público y versionado: [docs/data-format.
   pasos en tu cuenta en la nube. El cifrado de extremo a extremo opcional está en la hoja de ruta.
 - **El servidor nunca ve tus datos.** Solo completa el inicio de sesión OAuth. El token de actualización se guarda en
   una cookie HttpOnly cifrada con AES-GCM; el servidor no tiene base de datos y no almacena nada.
+  La única excepción: al hacer clic en «Probar» en un proxy, su dirección y sus credenciales se envían al servidor
+  para la prueba y no se guardan.
 - **Permisos mínimos.** Consulta la tabla en [Primeros pasos](#usar-la-versión-alojada).
 - **CSP estricta.** `script-src 'self'`, y `connect-src` solo incluye los hosts de Google Drive y OneDrive.
 

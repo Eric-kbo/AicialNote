@@ -14,8 +14,8 @@ Read this before changing anything. It is written for both human contributors an
 
 AicialNote is a manager for account details: logins, passwords, 2FA, recovery emails and proxies. It
 replaces the owner's OneNote pages. Data lives in the **user's own** Google Drive or OneDrive as JSON, with Markdown and
-CSV copies generated next to it. The site is a thin client. The Go server is only an OAuth broker and never sees user
-data.
+CSV copies generated next to it. The site is a thin client. The Go server is an OAuth broker and never sees user data,
+except a proxy the user asks it to test (decisions D19).
 
 The owner's two hard requirements are that **data must never be lost** and that **the UI must feel like a polished
 big-company product with no "AI-generated" look**.
@@ -58,13 +58,15 @@ web/src                session.tsx (which storage)   data/db.ts (Dexie)   data/s
                        components/notes/ (Sidebar, PagesPane, PageEditor = Tiptap, lazy-loaded)   lib/dnd.ts   lib/prefs.ts
 server/                cmd/aicialnote   internal/auth (handler, providers, refresh)   internal/session (cookie sealer)
                        internal/webui (embedded SPA)   internal/httpx (CSP, headers)   internal/config
+                       internal/proxytest (tests a proxy; blocks private addresses, limits per account)
 scripts/               build.mjs   smoke.mjs   screenshots.mjs
 ```
 
 ## Rules that must not break
 
 1. **User data never touches the server.** The browser calls Google and Microsoft APIs directly. The server only
-   handles `/auth/*`.
+   handles `/auth/*`. The single exception is `POST /auth/proxy-test` (decisions D19): one proxy, only when the user
+   clicks "Test", never stored or logged. Don't add a second exception without asking the owner.
 2. **The on-drive format is a contract.** If you change it, update `docs/data-format.md` in the same change. New
    optional keys don't bump `formatVersion`. Schemas are `z.looseObject` so that unknown keys survive a round trip.
    Never overwrite a file whose `formatVersion` is newer than this code supports.

@@ -1,7 +1,7 @@
 // Package auth is the OAuth broker. It exchanges authorization codes, keeps the
 // refresh token in an encrypted HttpOnly cookie and hands short-lived access
 // tokens to the browser. It never sees or stores user data: the browser talks
-// to Google Drive / OneDrive directly.
+// to Google Drive / OneDrive directly. (Package proxytest is the exception.)
 package auth
 
 import (
@@ -207,6 +207,24 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	// provider would also sign out the user's other devices.
 	h.sealer.Clear(w, sessionPref+r.PathValue("provider"), cookiePath)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Authorize guards other endpoints under /auth/: the request must come from
+// this site and carry a session of any provider. It returns a key for the
+// account, or answers the request itself and returns false.
+func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !h.sameOrigin(r) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return "", false
+	}
+	for _, p := range h.order {
+		var s sessionState
+		if h.sealer.Get(r, sessionPref+p.ID, &s) == nil {
+			return p.ID + ":" + s.Account.ID, true
+		}
+	}
+	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "signed_out"})
+	return "", false
 }
 
 func (h *Handler) saveSession(w http.ResponseWriter, provider string, s sessionState) error {

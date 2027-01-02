@@ -15,7 +15,8 @@ interface TokenResponse {
   account: Account
 }
 
-const HEADERS = { 'X-AicialNote': '1' }
+/** Every POST to our server needs this; it blocks cross-site requests. */
+export const HEADERS = { 'X-AicialNote': '1' }
 
 async function fetchToken(provider: CloudProvider): Promise<TokenResponse> {
   let res: Response

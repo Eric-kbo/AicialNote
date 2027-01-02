@@ -48,7 +48,8 @@ opposite:
   Markdown and CSV copies generated next to it. If AicialNote disappears tomorrow, you can still open your data in
   any text editor or in Excel.
 - **The server never sees your data.** The browser talks to Google and Microsoft directly. The small Go server only
-  completes the OAuth sign-in and stores nothing.
+  completes the OAuth sign-in and stores nothing. The one exception: when you
+  click “Test” on a proxy, that proxy’s address and login go to the server for the test and are not kept.
 - **Data is hard to lose.** Every overwrite keeps the previous version, every delete goes to a trash folder, and a
   sync conflict keeps both sides.
 
@@ -98,7 +99,7 @@ and/or Microsoft, set four environment variables and run it. See [docs/self-host
 ```text
 ┌────────────────────┐   OAuth only    ┌─────────────────────────┐
 │  Browser (React)   │ ───────────────▶│ AicialNote server (Go)  │  no database,
-│  IndexedDB cache   │                 │ token broker + SPA      │  never sees data
+│  IndexedDB cache   │                 │ token broker + SPA      │  stores no data
 └─────────┬──────────┘                 └─────────────────────────┘
           │ files (JSON / MD / CSV), directly
           ▼
@@ -126,7 +127,8 @@ The on-drive format is a public, versioned contract: [docs/data-format.md](docs/
   are plain text. They are as safe as your cloud account and your device, so turn on two-step verification for the
   cloud account. Optional end-to-end encryption is on the roadmap.
 - **The server never sees your data.** It only completes the OAuth sign-in. The refresh token lives in an AES-GCM
-  encrypted, HttpOnly cookie; the server has no database and stores nothing.
+  encrypted, HttpOnly cookie; the server has no database and stores nothing. The one exception: when you
+  click “Test” on a proxy, that proxy’s address and login go to the server for the test and are not kept.
 - **Narrow permissions.** See the table in [Getting started](#use-the-hosted-version).
 - **Strict CSP.** `script-src 'self'`, and `connect-src` lists only the Google Drive and OneDrive hosts.
 

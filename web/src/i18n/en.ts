@@ -31,19 +31,22 @@ export const en: Record<keyof typeof zh, string> = {
   'connect.loading': 'Connecting…',
 
   'legal.back': 'Back to AicialNote',
-  'legal.updated': 'Last updated: November 11, 2026',
+  'legal.updated': 'Last updated: January 2, 2027',
   'legal.contact.h': 'Contact',
   'legal.contact.p': 'If you have any questions, email {email}.',
 
   'legal.privacy.title': 'Privacy Policy',
   'legal.privacy.intro':
-    'AicialNote ({site}) is a tool for managing account details. Its core principle is that your data lives only where you choose, and the AicialNote server neither sees nor stores it. This policy explains what information AicialNote handles, how it is used, and how you control it.',
+    'AicialNote ({site}) is a tool for managing account details. Its core principle is that your data lives only where you choose, and the AicialNote server neither sees nor stores it. The only exception is the proxy test, described below. This policy explains what information AicialNote handles, how it is used, and how you control it.',
   'legal.privacy.where.h': 'Where your data is stored',
   'legal.privacy.where.p':
-    'What you record in AicialNote, including accounts, passwords, 2FA secrets, notes and pages, is saved as JSON, Markdown and CSV files in the location you choose: your Google Drive, your OneDrive, or a folder on your computer.\n\nWhen these files are read or written, your browser talks to Google or Microsoft directly. Your data never passes through the AicialNote server. To load faster, the browser also keeps a local cache (IndexedDB), which is deleted when you sign out.',
+    'What you record in AicialNote, including accounts, passwords, 2FA secrets, notes and pages, is saved as JSON, Markdown and CSV files in the location you choose: your Google Drive, your OneDrive, or a folder on your computer.\n\nWhen these files are read or written, your browser talks to Google or Microsoft directly. Your data never passes through the AicialNote server. The only exception is the proxy test, described below. To load faster, the browser also keeps a local cache (IndexedDB), which is deleted when you sign out.',
   'legal.privacy.server.h': 'What the server handles',
   'legal.privacy.server.p':
-    'The AicialNote server only completes the Google or Microsoft sign-in (OAuth). When you sign in, it receives:\n\n- an authorization credential (refresh token) that keeps you signed in next time;\n- basic account details: your email address, name and profile picture, shown in the app to identify the signed-in account.\n\nThese are encrypted and stored in a cookie in your browser. The server has no database and keeps no user information. Each time you open AicialNote, the server uses that credential to get a short-lived access token from Google or Microsoft, hands it to your browser, and keeps nothing.',
+    'The AicialNote server only completes the Google or Microsoft sign-in (OAuth). The only exception is the proxy test, described below. When you sign in, it receives:\n\n- an authorization credential (refresh token) that keeps you signed in next time;\n- basic account details: your email address, name and profile picture, shown in the app to identify the signed-in account.\n\nThese are encrypted and stored in a cookie in your browser. The server has no database and keeps no user information. Each time you open AicialNote, the server uses that credential to get a short-lived access token from Google or Microsoft, hands it to your browser, and keeps nothing.',
+  'legal.privacy.proxy.h': 'Proxy test',
+  'legal.privacy.proxy.p':
+    'A browser cannot test a proxy by itself. Only when you click “Test”, your browser sends the address, username and password of that one proxy to the AicialNote server over HTTPS. The server connects through the proxy to ipinfo.io or Cloudflare to look up its exit IP and location, and returns the result to you.\n\nThese details exist in the server’s memory only during the test. They are neither stored nor logged. ipinfo.io and Cloudflare see the IP address of the proxy, not yours.',
   'legal.privacy.google.h': 'Google user data',
   'legal.privacy.google.p':
     'When you sign in with Google Drive, AicialNote requests these permissions:\n\n- drive.file: access only to files AicialNote itself creates. It cannot see any other files in your Drive;\n- openid, email, profile: your email address, name and profile picture, used to show the signed-in account.\n\nAicialNote uses this data only so that you can read and write your own data files. It is not used for advertising, not sold, not transferred to third parties, and not used to train artificial intelligence or machine learning models.\n\nAicialNote’s use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy (https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.',
@@ -72,7 +75,7 @@ export const en: Record<keyof typeof zh, string> = {
   'legal.terms.intro': 'Welcome to AicialNote ({site}). By using the service, you agree to these terms.',
   'legal.terms.service.h': 'The service',
   'legal.terms.service.p':
-    'AicialNote is a tool for managing account details that runs in your browser. Your data is stored in your own Google Drive, OneDrive or local folder. The AicialNote server only handles sign-in.',
+    'AicialNote is a tool for managing account details that runs in your browser. Your data is stored in your own Google Drive, OneDrive or local folder. The AicialNote server only handles sign-in. It also tests a proxy when you ask it to.',
   'legal.terms.data.h': 'Your account and your data',
   'legal.terms.data.p':
     'You sign in with your own Google or Microsoft account and are responsible for keeping it secure. The data you record in AicialNote belongs to you and is stored in your cloud drive. We do not own or access it, and we cannot recover it for you.\n\nAicialNote keeps previous versions and a trash folder in your drive to limit the damage of mistakes, but this is not a substitute for your own backups.',
@@ -161,6 +164,27 @@ export const en: Record<keyof typeof zh, string> = {
   'proxy.https': 'HTTPS URL',
   'proxy.colon': 'host:port:user:pass',
   'proxy.at': 'user:pass@host:port',
+  'proxy.test': 'Test',
+  'proxy.test.formats': 'Test as',
+  'proxy.test.all': 'All protocols',
+  'proxy.test.hint':
+    'The proxy’s address and password are sent to the AicialNote server for the test. They are not stored.',
+  'proxy.test.running': 'Testing…',
+  'proxy.test.close': 'Close test results',
+  'proxy.test.noIp': 'Works, but the exit IP could not be looked up',
+  'proxy.test.latency': 'Time for one request through the proxy, measured from the server',
+  'proxy.err.address': 'Invalid address: a public host and a port are needed',
+  'proxy.err.auth': 'Wrong username or password, or the proxy requires a login',
+  'proxy.err.dns': 'Host name not found',
+  'proxy.err.noReply': 'Connected, but the proxy did not reply. It may use another protocol',
+  'proxy.err.protocol': 'Not a proxy of this protocol',
+  'proxy.err.rejected': 'The proxy refused the request',
+  'proxy.err.timeout': 'Connection timed out',
+  'proxy.err.tls': 'The proxy’s TLS certificate is not valid',
+  'proxy.err.unreachable': 'Could not connect to the proxy',
+  'proxy.err.signedOut': 'Sign in with Google or OneDrive to test proxies',
+  'proxy.err.rateLimited': 'Too many tests. Try again in a minute',
+  'proxy.err.server': 'Could not reach the AicialNote server',
   'card.moveDown': 'Move down',
 
   'field.copy': 'Copy',

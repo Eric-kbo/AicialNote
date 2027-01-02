@@ -3,6 +3,9 @@
 AicialNote is a single binary (or Docker image) that serves the web app and a small OAuth broker. It has no database. User
 data never passes through it: browsers talk to Google Drive or OneDrive directly.
 
+The one exception is the proxy test: when a signed-in user clicks "Test" on a proxy, the server connects to that proxy.
+It needs outbound access to any port for this. It refuses private addresses, and nothing is stored or logged.
+
 ## 1. Register the OAuth apps
 
 You need your own OAuth clients. Use `https://<your-domain>` below, or `http://localhost:5173` for development.

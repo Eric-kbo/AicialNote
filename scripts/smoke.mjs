@@ -265,6 +265,47 @@ try {
     await page.waitForURL(`${base}/`)
   })
 
+  await step('a proxy card is tested in every protocol or in the one picked', async () => {
+    // Demo mode has no session, so the server's answers are played here.
+    const sent = []
+    let status = 200
+    await page.route('**/auth/proxy-test', async (route) => {
+      const body = route.request().postDataJSON()
+      sent.push({ ...body, csrf: route.request().headers()['x-aicialnote'] })
+      const ok = { ok: true, latencyMs: 231, ip: '8.8.4.4', country: 'US', region: 'California', city: 'Los Angeles' }
+      const json = body.protocol === 'http' ? ok : { ok: false, error: 'protocol' }
+      await route.fulfill({ status, json: status === 200 ? json : { error: 'signed_out' } })
+    })
+    await page.getByRole('row').getByText('Linda Russo', { exact: true }).click()
+    await page.locator('[data-proxy-test]').click()
+    const result = (protocol) => page.locator(`[data-proxy-result="${protocol}"]`)
+    await result('http').getByText('8.8.4.4').waitFor()
+    assert.match(await result('http').textContent(), /美国 · California · Los Angeles[\s\S]*231/)
+    await result('socks5').getByText('不是这个协议的代理').waitFor()
+    await result('https').getByText('不是这个协议的代理').waitFor()
+    assert.deepEqual(sent.map((s) => s.protocol).sort(), ['http', 'https', 'socks5'])
+    for (const s of sent) {
+      assert.equal(s.csrf, '1')
+      assert.deepEqual([s.host, s.port, s.username], ['198.51.100.40', '8000', 'pxlinda'])
+      assert.ok(s.password)
+    }
+
+    status = 401
+    await page.getByRole('button', { name: '选择测试协议' }).click()
+    await page.getByRole('menuitem', { name: 'HTTP', exact: true }).click()
+    await result('http').getByText('请先使用 Google 或 OneDrive 登录').waitFor()
+    assert.equal(await page.locator('[data-proxy-result]').count(), 1)
+    assert.equal(sent.length, 4)
+    await page.getByRole('button', { name: '关闭测试结果' }).click()
+    assert.equal(await page.locator('[data-proxy-results]').count(), 0)
+
+    await page.unroute('**/auth/proxy-test')
+    // Chrome logs the 401 played above.
+    for (let i = errors.length - 1; i >= 0; i--) if (errors[i].includes('401')) errors.splice(i, 1)
+    await page.keyboard.press('Escape')
+    await page.waitForURL(`${base}/`)
+  })
+
   await step('a blank ID offers every card type, and a bank card reaches the drive', async () => {
     // The list toolbar's button reads "新建" plus its shortcut; a bare /^新建/ also matches "新建笔记本".
     await page.getByRole('button', { name: /^新建\s*N$/ }).click()

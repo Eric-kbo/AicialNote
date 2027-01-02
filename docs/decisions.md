@@ -205,3 +205,21 @@ constraint.
   action would need its own, and one missed would be a silent hole), and rolling back from `history/` on the drive
   (slow, and per file rather than per action).
 - The toast "Undo" buttons undo exactly the step they report (`undoStep`), even if other steps came after it.
+
+## D19. Proxy tests run on the server (2027-01-02)
+
+- **What:** "Test" on a proxy card tries the proxy as SOCKS5, HTTP or HTTPS and shows its exit IP, location and
+  latency. With no scheme in the address it tries all three. Results are not saved.
+- **Why on the server:** a browser can't choose a proxy for a request. The owner picked this over a helper program on
+  the user's computer (keeps the login local, but has to be installed) and over copying a `curl` command (no result in
+  the app).
+- **Cost:** it is the one exception to "user data never touches the server". The address and login of the one proxy are
+  sent when the user clicks, are held in memory for the test, and are neither stored nor logged. The menu, the privacy
+  policy and the READMEs say so.
+- **Limits, so the server can't be used to probe networks:** a cloud session is required (so no test in demo mode or
+  with a local folder), 30 tests a minute per account, 32 at once, and only public addresses. The address check runs
+  on the resolved IP at connect time, so a host name can't pass it and then point elsewhere. The target is fixed.
+- **Lookups:** `ipinfo.io`, then Cloudflare's trace page (country only) when that fails. Both are reached through the
+  proxy, so they see its IP.
+- **Know when reading a result:** it is measured from the server. A proxy that only admits the user's own IP fails
+  here although it works for the user, and the latency is the server's.

@@ -29,19 +29,22 @@ export const zh = {
   'connect.loading': '正在连接…',
 
   'legal.back': '返回 AicialNote',
-  'legal.updated': '最后更新：2026 年 11 月 11 日',
+  'legal.updated': '最后更新：2027 年 1 月 2 日',
   'legal.contact.h': '联系我们',
   'legal.contact.p': '如有任何问题，请发送邮件至 {email}。',
 
   'legal.privacy.title': '隐私政策',
   'legal.privacy.intro':
-    'AicialNote（{site}）是一个管理账号资料的工具。它的基本原则是：你的数据只存放在你自己选择的位置，AicialNote 的服务器既看不到，也不保存这些数据。本政策说明 AicialNote 会接触哪些信息、如何使用，以及你如何控制它们。',
+    'AicialNote（{site}）是一个管理账号资料的工具。它的基本原则是：你的数据只存放在你自己选择的位置，AicialNote 的服务器既看不到，也不保存这些数据。唯一的例外是代理测试，见下文。本政策说明 AicialNote 会接触哪些信息、如何使用，以及你如何控制它们。',
   'legal.privacy.where.h': '你的数据存放在哪里',
   'legal.privacy.where.p':
-    '你在 AicialNote 中记录的内容，包括账号、密码、2FA 密钥、备注和笔记，以 JSON、Markdown 和 CSV 文件保存在你选择的位置：你的 Google 云端硬盘、OneDrive，或本机的一个文件夹。\n\n读写这些文件时，你的浏览器直接与 Google 或 Microsoft 通信，数据不经过 AicialNote 的服务器。为了加快加载，浏览器还会在本机保留一份缓存（IndexedDB），退出登录时这份缓存会被删除。',
+    '你在 AicialNote 中记录的内容，包括账号、密码、2FA 密钥、备注和笔记，以 JSON、Markdown 和 CSV 文件保存在你选择的位置：你的 Google 云端硬盘、OneDrive，或本机的一个文件夹。\n\n读写这些文件时，你的浏览器直接与 Google 或 Microsoft 通信，数据不经过 AicialNote 的服务器。唯一的例外是代理测试，见下文。为了加快加载，浏览器还会在本机保留一份缓存（IndexedDB），退出登录时这份缓存会被删除。',
   'legal.privacy.server.h': '服务器处理哪些信息',
   'legal.privacy.server.p':
-    'AicialNote 的服务器只负责完成 Google 或 Microsoft 的登录授权（OAuth）。登录时，服务器会收到：\n\n- 一个授权凭据（refresh token），让你下次打开时保持登录；\n- 你的账号基本信息：邮箱地址、名称和头像，用于在界面上显示当前登录的账号。\n\n这些信息经过加密后保存在你浏览器的 Cookie 中。服务器没有数据库，不保存任何用户信息。每次你打开 AicialNote，服务器用这个凭据向 Google 或 Microsoft 换取一个短期访问令牌，交给你的浏览器，然后不做保留。',
+    'AicialNote 的服务器只负责完成 Google 或 Microsoft 的登录授权（OAuth）。唯一的例外是代理测试，见下文。登录时，服务器会收到：\n\n- 一个授权凭据（refresh token），让你下次打开时保持登录；\n- 你的账号基本信息：邮箱地址、名称和头像，用于在界面上显示当前登录的账号。\n\n这些信息经过加密后保存在你浏览器的 Cookie 中。服务器没有数据库，不保存任何用户信息。每次你打开 AicialNote，服务器用这个凭据向 Google 或 Microsoft 换取一个短期访问令牌，交给你的浏览器，然后不做保留。',
+  'legal.privacy.proxy.h': '代理测试',
+  'legal.privacy.proxy.p':
+    '浏览器无法自行测试代理。只有在你点击“测试”时，浏览器才会把这一个代理的地址、用户名和密码通过 HTTPS 发送到 AicialNote 的服务器。服务器通过该代理访问 ipinfo.io 或 Cloudflare，查询出口 IP 和所在地区，再把结果返回给你。\n\n这些信息只在测试期间存在于服务器内存中，不会保存，也不会写入日志。ipinfo.io 和 Cloudflare 看到的是代理的 IP，不是你的 IP。',
   'legal.privacy.google.h': 'Google 用户数据',
   'legal.privacy.google.p':
     '使用 Google 云端硬盘登录时，AicialNote 申请以下权限：\n\n- drive.file：只能访问 AicialNote 自己创建的文件，无法查看你云端硬盘中的其他文件；\n- openid、email、profile：获取你的邮箱地址、名称和头像，用于显示登录的账号。\n\nAicialNote 使用这些数据，只是为了让你读写自己的数据文件。这些数据不会用于广告，不会出售，不会转交给第三方，也不会用于训练人工智能或机器学习模型。\n\nAicialNote 对从 Google API 获得的信息的使用和传输，遵守 Google API 服务用户数据政策（https://developers.google.com/terms/api-services-user-data-policy），包括其中的“有限使用”要求。',
@@ -69,7 +72,7 @@ export const zh = {
   'legal.terms.intro': '欢迎使用 AicialNote（{site}）。使用本服务，即表示你同意以下条款。',
   'legal.terms.service.h': '服务内容',
   'legal.terms.service.p':
-    'AicialNote 是一个在浏览器中运行的账号资料管理工具。你的数据保存在你自己的 Google 云端硬盘、OneDrive 或本地文件夹中，AicialNote 的服务器只负责登录授权。',
+    'AicialNote 是一个在浏览器中运行的账号资料管理工具。你的数据保存在你自己的 Google 云端硬盘、OneDrive 或本地文件夹中，AicialNote 的服务器只负责登录授权。你主动测试代理时，服务器还会执行这次测试。',
   'legal.terms.data.h': '你的账号与数据',
   'legal.terms.data.p':
     '你需要使用自己的 Google 或 Microsoft 账号登录，并对账号的安全负责。你在 AicialNote 中记录的数据归你所有，存放在你的云盘中；我们不拥有、不访问这些数据，也无法替你找回。\n\nAicialNote 会在你的云盘中保留历史版本和回收站，以减少误操作造成的损失，但这不能代替你自己的备份。',
@@ -157,6 +160,26 @@ export const zh = {
   'proxy.https': 'HTTPS 链接',
   'proxy.colon': 'IP:端口:用户名:密码',
   'proxy.at': '用户名:密码@IP:端口',
+  'proxy.test': '测试',
+  'proxy.test.formats': '选择测试协议',
+  'proxy.test.all': '全部协议',
+  'proxy.test.hint': '代理的地址和密码会发送到 AicialNote 服务器进行测试，不会保存。',
+  'proxy.test.running': '测试中…',
+  'proxy.test.close': '关闭测试结果',
+  'proxy.test.noIp': '可用，但没有查到出口 IP',
+  'proxy.test.latency': '通过代理完成一次请求的耗时，从服务器测得',
+  'proxy.err.address': '地址无效：需要公网地址和端口',
+  'proxy.err.auth': '用户名或密码错误，或代理要求登录',
+  'proxy.err.dns': '找不到这个域名',
+  'proxy.err.noReply': '已连接，但代理没有回应，可能不是这个协议',
+  'proxy.err.protocol': '不是这个协议的代理',
+  'proxy.err.rejected': '代理拒绝了连接请求',
+  'proxy.err.timeout': '连接超时',
+  'proxy.err.tls': '代理的 TLS 证书无效',
+  'proxy.err.unreachable': '无法连接到代理',
+  'proxy.err.signedOut': '请先使用 Google 或 OneDrive 登录，再测试代理',
+  'proxy.err.rateLimited': '测试太频繁，请一分钟后再试',
+  'proxy.err.server': '无法连接到 AicialNote 服务器',
   'card.moveDown': '下移',
 
   'field.copy': '复制',

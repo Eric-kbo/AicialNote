@@ -46,6 +46,7 @@
 - **檔案歸你所有。** 所有內容以 JSON 儲存在**你自己的** Google Drive 或 OneDrive（或本機資料夾）中，旁邊會自動產生
   Markdown 和 CSV 副本。即使 AicialNote 明天消失了，你仍然可以用任何文字編輯器或 Excel 開啟自己的資料。
 - **伺服器看不到你的資料。** 瀏覽器直接與 Google 和 Microsoft 連線。那個小小的 Go 伺服器只負責完成 OAuth 登入，不儲存任何內容。
+  唯一的例外：點選代理的「測試」時，這個代理的位址和帳號密碼會傳送到伺服器進行測試，不會儲存。
 - **資料很難遺失。** 每次覆寫都會保留前一個版本，每次刪除都會移到垃圾桶資料夾，同步衝突時兩邊的版本都會保留。
 
 > [!WARNING]
@@ -92,7 +93,7 @@ AicialNote 以單一執行檔（或單一容器）發布，網頁應用程式已
 ```text
 ┌────────────────────┐   OAuth only    ┌─────────────────────────┐
 │  Browser (React)   │ ───────────────▶│ AicialNote server (Go)  │  no database,
-│  IndexedDB cache   │                 │ token broker + SPA      │  never sees data
+│  IndexedDB cache   │                 │ token broker + SPA      │  stores no data
 └─────────┬──────────┘                 └─────────────────────────┘
           │ files (JSON / MD / CSV), directly
           ▼
@@ -120,6 +121,7 @@ AicialNote/
   因此請務必為雲端帳號啟用兩步驟驗證。可選的端對端加密已列入開發計畫。
 - **伺服器看不到你的資料。** 它只負責完成 OAuth 登入。refresh token 存放在經 AES-GCM 加密、設定為 HttpOnly 的 Cookie 中；
   伺服器沒有資料庫，也不儲存任何內容。
+  唯一的例外：點選代理的「測試」時，這個代理的位址和帳號密碼會傳送到伺服器進行測試，不會儲存。
 - **最小權限。** 請參閱[開始使用](#使用官方網站)中的表格。
 - **嚴格的 CSP。** `script-src 'self'`，且 `connect-src` 只列出 Google Drive 和 OneDrive 的主機。
 

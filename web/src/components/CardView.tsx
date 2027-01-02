@@ -7,6 +7,7 @@ import { CardNotes } from './CardNotes'
 import { type Advance, type EditPart, FieldRow, InlineInput } from './FieldRow'
 import { TemplateIcon } from './icons'
 import { ProxyCopy } from './ProxyCopy'
+import { ProxyTestButton, ProxyTestResults, useProxyTest } from './ProxyTest'
 import { IconButton } from './ui/button'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './ui/menu'
 
@@ -42,6 +43,7 @@ export function CardView(props: {
   const hasNotes = !isEmptyDoc(card.notes)
   const [addingNotes, setAddingNotes] = useState(false)
   const keepFocus = useRef(false)
+  const proxyTest = useProxyTest(card)
   useEffect(() => {
     if (hasNotes) setAddingNotes(false)
   }, [hasNotes])
@@ -143,6 +145,7 @@ export function CardView(props: {
           </h3>
         )}
         <div className="flex items-center gap-0.5">
+          {proxyTest && <ProxyTestButton test={proxyTest} />}
           <ProxyCopy card={card} />
           {copied ? (
             <span className="flex h-7 items-center gap-1 px-1.5 text-xs font-medium text-accent">
@@ -203,6 +206,8 @@ export function CardView(props: {
           </Menu>
         </div>
       </header>
+
+      {proxyTest && <ProxyTestResults test={proxyTest} />}
 
       <div className="divide-y divide-line">
         {card.fields.map((field, i) => (

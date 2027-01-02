@@ -50,6 +50,8 @@ application sait lire. AicialNote fait l’inverse :
   toujours ouvrir vos données dans n’importe quel éditeur de texte ou dans Excel.
 - **Le serveur ne voit jamais vos données.** Le navigateur communique directement avec Google et Microsoft. Le petit
   serveur Go se contente de finaliser la connexion OAuth et ne stocke rien.
+  Seule exception : lorsque vous cliquez sur « Tester » pour un proxy, son adresse et ses identifiants sont envoyés au
+  serveur pour le test et ne sont pas conservés.
 - **Vos données sont difficiles à perdre.** Chaque écrasement conserve la version précédente, chaque suppression passe
   par un dossier corbeille, et en cas de conflit de synchronisation, les deux versions sont conservées.
 
@@ -106,7 +108,7 @@ lancez-le. Voir [docs/self-hosting.md](../../docs/self-hosting.md).
 ```text
 ┌────────────────────┐   OAuth only    ┌─────────────────────────┐
 │  Browser (React)   │ ───────────────▶│ AicialNote server (Go)  │  no database,
-│  IndexedDB cache   │                 │ token broker + SPA      │  never sees data
+│  IndexedDB cache   │                 │ token broker + SPA      │  stores no data
 └─────────┬──────────┘                 └─────────────────────────┘
           │ files (JSON / MD / CSV), directly
           ▼
@@ -136,6 +138,8 @@ Le format stocké est un contrat public et versionné : [docs/data-format.md](..
   route.
 - **Le serveur ne voit jamais vos données.** Il se contente de finaliser la connexion OAuth. Le jeton d’actualisation
   est conservé dans un cookie HttpOnly chiffré en AES-GCM ; le serveur n’a pas de base de données et ne stocke rien.
+  Seule exception : lorsque vous cliquez sur « Tester » pour un proxy, son adresse et ses identifiants sont envoyés au
+  serveur pour le test et ne sont pas conservés.
 - **Autorisations restreintes.** Voir le tableau dans [Prise en main](#utiliser-la-version-hébergée).
 - **CSP stricte.** `script-src 'self'`, et `connect-src` ne liste que les hôtes de Google Drive et de OneDrive.
 

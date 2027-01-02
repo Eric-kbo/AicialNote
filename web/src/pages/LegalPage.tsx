@@ -26,6 +26,7 @@ const DOCS: Record<LegalDoc, { title: MessageKey; intro: MessageKey; sections: r
     sections: [
       ['legal.privacy.where.h', 'legal.privacy.where.p'],
       ['legal.privacy.server.h', 'legal.privacy.server.p'],
+      ['legal.privacy.proxy.h', 'legal.privacy.proxy.p'],
       ['legal.privacy.google.h', 'legal.privacy.google.p'],
       ['legal.privacy.microsoft.h', 'legal.privacy.microsoft.p'],
       ['legal.privacy.logs.h', 'legal.privacy.logs.p'],

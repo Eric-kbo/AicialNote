@@ -36,6 +36,8 @@ deliberately deferred; the owner wants the frontend usable first.
     409/412 handling and the 401-refresh-once path.
   - Go: the full login → callback → token flow against a fake identity provider, PKCE/state, cookie flags,
     rotated refresh tokens, CSRF rejection, and sign-out on `invalid_grant`.
+  - Go, proxy test: SOCKS5, HTTP and HTTPS proxies, wrong password and protocol, the second lookup, blocked private
+    addresses, and the limits.
 - `pnpm smoke` in Chrome checks:
   - paste → create → open;
   - item JSON, readable MD and CSV appear on the drive;
@@ -57,6 +59,7 @@ deliberately deferred; the owner wants the frontend usable first.
     subpage; drag reorders; deleting a section trashes its pages and Undo restores them; Ctrl+K finds pages by body
     text;
   - a proxy card copies as one line (`socks5://user:pass@host:port`, `host:port:user:pass` …) in the picked format;
+  - a proxy card is tested in every protocol or the one picked (the server's answers are played by the test);
   - local folder (the folder picker is replaced by the browser's private file system, same API): files are written,
     and after the local cache is wiped everything is rebuilt from the folder;
   - the start page links to the GitHub repo;
@@ -121,6 +124,7 @@ deliberately deferred; the owner wants the frontend usable first.
 - Signing out deletes the local plaintext cache. If changes are still unsynced, a plain `window.confirm` asks first.
   That dialog isn't styled yet.
 - The demo mode button exists only in dev builds.
+- Proxy tests need a Google or OneDrive session and run from the server, not from the user's network (D19).
 
 ## Open questions for the owner
 

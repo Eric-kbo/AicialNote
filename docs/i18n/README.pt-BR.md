@@ -49,6 +49,8 @@ consegue ler. O AicialNote faz o contrário:
   dados em qualquer editor de texto ou no Excel.
 - **O servidor nunca vê seus dados.** O navegador se comunica diretamente com o Google e a Microsoft. O pequeno
   servidor em Go apenas conclui o login OAuth e não armazena nada.
+  A única exceção: ao clicar em “Testar” em um proxy, o endereço e o login dele vão para o servidor para o teste e não
+  são guardados.
 - **É difícil perder dados.** Cada sobrescrita mantém a versão anterior, cada exclusão vai para uma pasta de lixeira e,
   em um conflito de sincronização, as duas versões são mantidas.
 
@@ -105,7 +107,7 @@ aplicativo OAuth no Google e/ou na Microsoft, defina quatro variáveis de ambien
 ```text
 ┌────────────────────┐   OAuth only    ┌─────────────────────────┐
 │  Browser (React)   │ ───────────────▶│ AicialNote server (Go)  │  no database,
-│  IndexedDB cache   │                 │ token broker + SPA      │  never sees data
+│  IndexedDB cache   │                 │ token broker + SPA      │  stores no data
 └─────────┬──────────┘                 └─────────────────────────┘
           │ files (JSON / MD / CSV), directly
           ▼
@@ -134,6 +136,8 @@ O formato no armazenamento é um contrato público e versionado: [docs/data-form
   verificação em duas etapas na sua conta na nuvem. A criptografia de ponta a ponta opcional está no roteiro.
 - **O servidor nunca vê seus dados.** Ele apenas conclui o login OAuth. O refresh token fica em um cookie HttpOnly
   criptografado com AES-GCM; o servidor não tem banco de dados e não armazena nada.
+  A única exceção: ao clicar em “Testar” em um proxy, o endereço e o login dele vão para o servidor para o teste e não
+  são guardados.
 - **Permissões mínimas.** Veja a tabela em [Primeiros passos](#usar-a-versão-hospedada).
 - **CSP rigorosa.** `script-src 'self'`, e `connect-src` lista apenas os hosts do Google Drive e do OneDrive.
 

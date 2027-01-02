@@ -14,6 +14,7 @@ import (
 	"aicialnote/internal/auth"
 	"aicialnote/internal/config"
 	"aicialnote/internal/httpx"
+	"aicialnote/internal/proxytest"
 	"aicialnote/internal/session"
 	"aicialnote/internal/webui"
 )
@@ -37,7 +38,9 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	auth.NewHandler(cfg, sealer).Register(mux)
+	authHandler := auth.NewHandler(cfg, sealer)
+	authHandler.Register(mux)
+	proxytest.NewHandler(authHandler.Authorize).Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})

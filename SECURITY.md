@@ -21,6 +21,7 @@ In scope:
   or data loss through the sync engine
 - the OAuth broker (`server/`), for example session cookie handling, CSRF on `/auth/*`, open redirects, token
   leakage
+- the proxy test (`POST /auth/proxy-test`), for example reaching private addresses through it, or proxy logins in logs
 - the official instance at `aicialnotes.com`
 
 Out of scope:
